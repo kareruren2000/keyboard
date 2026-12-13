@@ -89,8 +89,8 @@
 <div id="overlay">
   <div class="top-bar">
     <div class="panel">
-      <div class="title">MR KEYBOARD MOGURA <span style="font-size:12px;color:#94a3b8;">for iClever IC-BK22</span></div>
-      <div class="sub" id="status-text">Spaceでスタート / テストモードでキーボード反応を確認できます</div>
+      <div class="title">MR KEYBOARD MOGURA <span style="font-size:12px;color:#94a3b8;">for iClever IC-BK22 (空間アンカー対応)</span></div>
+      <div class="sub" id="status-text">Spaceでスタート / MR中は空間アンカーで位置を自動安定化します</div>
     </div>
     <div class="panel controls">
       <button id="btn-ar" class="ar-btn">MR (パススルー) で開始</button>
@@ -128,19 +128,19 @@
     <div class="panel help-box">
       <div>
         <b>【MR位置合わせ】</b>
-        MR開始後、<b>①Esc → ②最右上(電卓) → ③左下Ctrl</b> の順に人差し指先を当てて反対の手でピンチ(または<span class="kbd">Space</span>)。完了すると青い枠が自動で消えます！
+        <b>①Esc → ②最右上(電卓) → ③左下Ctrl</b> の順に人差し指先を当てて <span class="kbd">Space</span> で確定（完了後、空間アンカーで固定＆青い枠が自動で消えます）。
       </div>
       <div>
         <b>【ショートカット】</b>
-        <span class="kbd">Space</span> 開始 /
+        <span class="kbd">Space</span> 開始・決定 /
         <span class="kbd">Esc</span> 中止 /
-        <span class="kbd">F6</span> テストモード /
+        <span class="kbd">F6</span> テスト /
         <span class="kbd">C</span> 3点位置合わせ /
         <span class="kbd">G</span> 枠ON/OFF /
         <span class="kbd">S</span> 音色 /
         <span class="kbd">T</span> 時間 /
         <span class="kbd">M</span> 範囲 /
-        <span class="kbd">↑↓←→</span> 位置微調整
+        <span class="kbd">↑↓←→</span> 微調整
       </div>
     </div>
     <div class="panel">
@@ -339,9 +339,9 @@ const KEY_DEFS = buildICBK22Layout();
 const KEY_MAP = new Map(KEY_DEFS.map(k => [k.code, k]));
 
 const CALIB_KEYS = [
-  { code: 'Escape', name: '① 左上 [Esc]' },
-  { code: 'LaunchCalculator', name: '② 最右上 [電卓キー]' },
-  { code: 'ControlLeft', name: '③ 左下 [Ctrl]' }
+  { code: 'Escape', name: '① 左上 [Esc]', side: 'left' },
+  { code: 'LaunchCalculator', name: '② 最右上 [電卓キー]', side: 'right' },
+  { code: 'ControlLeft', name: '③ 左下 [Ctrl]', side: 'left' }
 ];
 
 // ============================================================================
@@ -548,9 +548,11 @@ class SoundEngine {
 const sound = new SoundEngine();
 
 // ============================================================================
-// 3. ハイスコア管理
+// 3. ハイスコア & 空間アンカー設定の永続保存 (localStorage)
 // ============================================================================
 const STORAGE_KEY = 'mr_kbd_mogura_icbk22_v1';
+const ANCHOR_STORE_KEY = 'mr_kbd_anchor_icbk22_v1';
+
 function loadScores() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; }
   catch { return {}; }
@@ -570,6 +572,19 @@ function getBestScore(mode, duration) {
   const db = loadScores();
   const list = db[`${mode}_${duration}`] || [];
   return list.length ? list[0].score : 0;
+}
+
+function loadSavedAnchorMeta() {
+  try { return JSON.parse(localStorage.getItem(ANCHOR_STORE_KEY)) || null; }
+  catch { return null; }
+}
+function saveAnchorMeta(uuid, scaleVec) {
+  try {
+    localStorage.setItem(ANCHOR_STORE_KEY, JSON.stringify({
+      uuid: uuid || null,
+      scale: [scaleVec.x, scaleVec.y, scaleVec.z]
+    }));
+  } catch {}
 }
 
 // ============================================================================
@@ -732,7 +747,7 @@ for (const def of KEY_DEFS) {
 }
 
 // ============================================================================
-// 6. 3DフローティングHUD & 指タップ3Dボタン (中止ボタンを右上へ完全分離)
+// 6. 3DフローティングHUD & 指タップ3Dボタン
 // ============================================================================
 const hudGroup = new THREE.Group();
 hudGroup.position.set(0, 0.168, -0.118);
@@ -751,7 +766,7 @@ const hudMesh = new THREE.Mesh(
 hudGroup.add(hudMesh);
 
 const vrButtons = [];
-let vrBtnGlobalLock = 0; // 誤連続タップ・同フレーム誤爆を完全防止
+let vrBtnGlobalLock = 0;
 
 function createVRButton(id, label, xPos, yPos, w, colorHex, phases) {
   const c = document.createElement('canvas');
@@ -793,7 +808,7 @@ const btnVRGuide = createVRButton('guide', '枠: 標準', -0.122, -0.134, 0.112,
 createVRButton('sound', '♪ 音色切替',    0.000, -0.134, 0.112, '#334155', ['menu', 'result']);
 createVRButton('exit',  '✕ MR終了',      0.122, -0.134, 0.112, '#7f1d1d', ['menu', 'result']);
 
-// プレイ中 / 位置合わせ中 / テスト中用: パネル上部へ完全分離 (スタートと重ならない)
+// プレイ中 / 位置合わせ中 / テスト中用: パネル上部へ完全分離
 createVRButton('stop',       '■ 中止 (戻る)',  0.115,  0.098, 0.138, '#b91c1c', ['playing', 'calibrating', 'testing']);
 createVRButton('test_reset', '↺ 記録クリア',  -0.115,  0.098, 0.138, '#334155', ['testing']);
 
@@ -887,7 +902,159 @@ function updateFX(dt) {
 }
 
 // ============================================================================
-// 8. ゲームステート & テストモード管理
+// 8. WebXR 空間アンカー管理 (ゴーグルかけ直し時の位置ズレ防止)
+// ============================================================================
+let activeAnchor = null;
+let anchorCreateQueued = false;
+let anchorUpdateDebounce = 0;
+let initialPlacementPending = false;
+let anchorRestoreAttempted = false;
+
+function releaseActiveAnchor() {
+  if (activeAnchor) {
+    try { activeAnchor.delete(); } catch {}
+    activeAnchor = null;
+  }
+}
+
+function placeKeyboardInFrontOfCamera(frame) {
+  const refSpace = renderer.xr.getReferenceSpace();
+  if (!frame || !refSpace) return false;
+  const viewerPose = frame.getViewerPose(refSpace);
+  if (!viewerPose) return false;
+
+  const p = viewerPose.transform.position;
+  const q = viewerPose.transform.orientation;
+  const headPos = new THREE.Vector3(p.x, p.y, p.z);
+  const headQuat = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
+  forward.y = 0;
+  if (forward.lengthSq() < 0.0001) forward.set(0, 0, -1);
+  forward.normalize();
+
+  const targetPos = headPos.clone().addScaledVector(forward, 0.42);
+  targetPos.y = Math.max(0.45, headPos.y - 0.26);
+
+  const yaw = Math.atan2(-forward.x, -forward.z);
+  keyboardRoot.position.copy(targetPos);
+  keyboardRoot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+  return true;
+}
+
+async function createAnchorAtCurrentPose(frame) {
+  if (!frame || typeof frame.createAnchor !== 'function' || typeof XRRigidTransform === 'undefined') {
+    state.anchorStatus = 'アンカー非対応環境';
+    state.hudDirty = true;
+    return;
+  }
+  const refSpace = renderer.xr.getReferenceSpace();
+  if (!refSpace) return;
+
+  const pos = keyboardRoot.position;
+  const quat = keyboardRoot.quaternion;
+  const xform = new XRRigidTransform(
+    { x: pos.x, y: pos.y, z: pos.z, w: 1 },
+    { x: quat.x, y: quat.y, z: quat.z, w: quat.w }
+  );
+
+  try {
+    const newAnchor = await frame.createAnchor(xform, refSpace);
+    releaseActiveAnchor();
+    activeAnchor = newAnchor;
+    state.anchorStatus = '空間アンカー固定済';
+
+    const prevMeta = loadSavedAnchorMeta();
+    let persistentUuid = null;
+    if (typeof newAnchor.requestPersistentHandle === 'function') {
+      try {
+        persistentUuid = await newAnchor.requestPersistentHandle();
+        if (prevMeta && prevMeta.uuid && prevMeta.uuid !== persistentUuid &&
+            currentSession && typeof currentSession.deletePersistentAnchor === 'function') {
+          currentSession.deletePersistentAnchor(prevMeta.uuid).catch(() => {});
+        }
+        state.anchorStatus = '永続アンカー記憶済';
+      } catch {
+        state.anchorStatus = '空間アンカー固定済';
+      }
+    }
+    saveAnchorMeta(persistentUuid, keyboardRoot.scale);
+    state.hudDirty = true;
+  } catch {
+    state.anchorStatus = 'アンカー作成失敗';
+    state.hudDirty = true;
+  }
+}
+
+async function tryRestorePersistentAnchor(session) {
+  const saved = loadSavedAnchorMeta();
+  if (!saved || !saved.uuid || typeof session.restorePersistentAnchor !== 'function') {
+    return false;
+  }
+  try {
+    const restored = await session.restorePersistentAnchor(saved.uuid);
+    if (!restored) return false;
+    releaseActiveAnchor();
+    activeAnchor = restored;
+    if (Array.isArray(saved.scale) && saved.scale.length === 3) {
+      keyboardRoot.scale.set(saved.scale[0], saved.scale[1], saved.scale[2]);
+    }
+    state.anchorStatus = '前回位置を自動復元済';
+    state.guideLevel = 'off';
+    syncUI();
+    setPhase('menu');
+    sound.playSystem('start');
+    updateStatusText('前回のキーボード位置を自動復元しました！すぐスタートできます');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function updateSpatialAnchor(frame, dt) {
+  if (!renderer.xr.isPresenting || !frame) return;
+
+  if (initialPlacementPending && anchorRestoreAttempted) {
+    if (!activeAnchor) {
+      if (placeKeyboardInFrontOfCamera(frame)) {
+        initialPlacementPending = false;
+      }
+    } else {
+      initialPlacementPending = false;
+    }
+  }
+
+  if (anchorUpdateDebounce > 0) {
+    anchorUpdateDebounce -= dt;
+    if (anchorUpdateDebounce <= 0) {
+      anchorCreateQueued = true;
+    }
+  }
+
+  if (anchorCreateQueued) {
+    anchorCreateQueued = false;
+    createAnchorAtCurrentPose(frame);
+    return;
+  }
+
+  if (activeAnchor && state.phase !== 'calibrating' && anchorUpdateDebounce <= 0) {
+    const refSpace = renderer.xr.getReferenceSpace();
+    if (refSpace) {
+      try {
+        const pose = frame.getPose(activeAnchor.anchorSpace, refSpace);
+        if (pose) {
+          const p = pose.transform.position;
+          const q = pose.transform.orientation;
+          keyboardRoot.position.set(p.x, p.y, p.z);
+          keyboardRoot.quaternion.set(q.x, q.y, q.z, q.w);
+        }
+      } catch {}
+    }
+  }
+}
+
+// ============================================================================
+// 9. ゲームステート & テストモード管理
 // ============================================================================
 const MODES = [
   { id: 'alpha_numpad_all', label: 'A-Z + テンキー全部' },
@@ -911,10 +1078,11 @@ const GUIDES = [
 ];
 
 const state = {
-  phase: 'menu', // 'menu' | 'calibrating' | 'playing' | 'testing' | 'result'
+  phase: 'menu',
   mode: 'alpha_numpad_all',
   duration: 60,
   guideLevel: 'normal',
+  anchorStatus: '未固定 (3点合わせで固定)',
 
   score: 0, combo: 0, maxCombo: 0,
   hits: 0, misses: 0, badHits: 0,
@@ -931,7 +1099,7 @@ const state = {
 
   calibStep: 0,
   calibPoints: [],
-  lastPinchState: [false, false]
+  bothPinchHold: 0
 };
 
 function getEligibleCodes() {
@@ -1106,7 +1274,7 @@ function updateGame(dt) {
 }
 
 // ============================================================================
-// 9. 3点タッチ位置合わせ (完了後に自動で青い枠をOFFにする)
+// 10. 3点タッチ位置合わせ (Spaceキーのみで確定)
 // ============================================================================
 let hand0 = null, hand1 = null;
 const fingerCursorMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.9 });
@@ -1122,7 +1290,7 @@ function startCalibration() {
   setPhase('calibrating');
   updateCalibVisuals();
   sound.playSystem('calib');
-  updateStatusText(`位置合わせ (1/3): ${CALIB_KEYS[0].name} に人差し指先を当ててピンチ (またはSpace)`);
+  updateStatusText(`位置合わせ (1/3): ${CALIB_KEYS[0].name} に人差し指先を当てて Space で確定`);
 }
 
 function updateCalibVisuals() {
@@ -1142,15 +1310,16 @@ function recordCalibrationPoint(worldPos) {
   if (state.calibStep < 3) {
     updateCalibVisuals();
     state.hudDirty = true;
-    updateStatusText(`位置合わせ (${state.calibStep + 1}/3): ${CALIB_KEYS[state.calibStep].name} に人差し指先を当ててピンチ`);
+    updateStatusText(`位置合わせ (${state.calibStep + 1}/3): ${CALIB_KEYS[state.calibStep].name} に人差し指先を当てて Space で確定`);
   } else {
     applyThreePointCalibration(state.calibPoints[0], state.calibPoints[1], state.calibPoints[2]);
+    anchorCreateQueued = true;
     state.guideLevel = 'off';
     syncUI();
     setPhase('menu');
     vrBtnGlobalLock = 0.85;
     sound.playSystem('start');
-    updateStatusText('位置合わせ完了＆青い枠をOFFにしました！「▶ スタート」または Space で開始');
+    updateStatusText('位置合わせ完了＆空間アンカーで固定しました！「▶ スタート」または Space で開始');
   }
 }
 
@@ -1189,12 +1358,13 @@ function applyThreePointCalibration(W1, W2, W3) {
 }
 
 // ============================================================================
-// 10. ハンドトラッキング (3点タッチ & 3Dボタン指タップ)
+// 11. ハンドトラッキング (指先位置取得 / 3Dボタンタップ)
 // ============================================================================
 const tmpTip0 = new THREE.Vector3();
 const tmpThumb = new THREE.Vector3();
 const tmpLocalBtn = new THREE.Vector3();
 const tmpHudWorld = new THREE.Vector3();
+const tmpCamRight = new THREE.Vector3();
 
 hand0 = renderer.xr.getHand(0);
 hand1 = renderer.xr.getHand(1);
@@ -1219,12 +1389,27 @@ function isHandPinching(hand) {
   return tmpTip0.distanceTo(tmpThumb) < 0.022;
 }
 
-function updateHands(dt) {
+// 両手が見えているとき、Spaceを押す手ではなく基準キー側(左/右)の指先を自動選択
+function pickCalibrationPointer(activeTips) {
+  if (activeTips.length === 1) return activeTips[0].pos;
+  const xrCam = renderer.xr.getCamera();
+  tmpCamRight.set(1, 0, 0).applyQuaternion(xrCam.quaternion);
+  const side = CALIB_KEYS[state.calibStep]?.side || 'left';
+  const d0 = activeTips[0].pos.dot(tmpCamRight);
+  const d1 = activeTips[1].pos.dot(tmpCamRight);
+  if (side === 'right') {
+    return d0 >= d1 ? activeTips[0].pos : activeTips[1].pos;
+  }
+  return d0 <= d1 ? activeTips[0].pos : activeTips[1].pos;
+}
+
+function updateHands(dt, frame) {
   if (vrBtnGlobalLock > 0) vrBtnGlobalLock = Math.max(0, vrBtnGlobalLock - dt);
 
   if (!renderer.xr.isPresenting) {
     fingerCursor.visible = false;
     activeFingerWorldPos = null;
+    state.bothPinchHold = 0;
     return;
   }
 
@@ -1234,12 +1419,27 @@ function updateHands(dt) {
     const p = new THREE.Vector3();
     const ok = getFingerTip(hands[i], p);
     const pinching = ok && isHandPinching(hands[i]);
-    const justPinched = pinching && !state.lastPinchState[i];
-    state.lastPinchState[i] = pinching;
-    tips.push({ ok, pos: p, pinching, justPinched });
+    tips.push({ ok, pos: p, pinching });
   }
 
-  // 表示中の3Dボタン指タップ判定 (1回押したら0.85秒ロック＆即時return)
+  // メニュー等で見失ったときの緊急救済: 両手同時に1.0秒ピンチで目の前に呼び戻す (プレイ中・位置合わせ中は無効)
+  if (state.phase !== 'playing' && state.phase !== 'calibrating' && tips[0].pinching && tips[1].pinching) {
+    state.bothPinchHold += dt;
+    if (state.bothPinchHold >= 1.0) {
+      state.bothPinchHold = 0;
+      releaseActiveAnchor();
+      placeKeyboardInFrontOfCamera(frame);
+      state.anchorStatus = '目の前に呼び戻し済';
+      sound.playSystem('calib');
+      vrBtnGlobalLock = 0.85;
+      state.hudDirty = true;
+      return;
+    }
+  } else {
+    state.bothPinchHold = 0;
+  }
+
+  // 表示中の3Dボタン指タップ判定
   if (vrBtnGlobalLock <= 0) {
     for (const btn of vrButtons) {
       if (!btn.mesh.visible) continue;
@@ -1258,18 +1458,15 @@ function updateHands(dt) {
     }
   }
 
-  // キャリブレーション中のカーソル＆ピンチ確定
+  // キャリブレーション中: ピンチは無視し、記録対象の指先に緑の丸を表示するだけ (確定はSpaceのみ)
   if (state.phase === 'calibrating') {
     const active = tips.filter(t => t.ok);
     if (active.length > 0) {
-      const pointerHand = active.find(t => !t.pinching) || active[0];
-      activeFingerWorldPos = pointerHand.pos.clone();
+      const chosenPos = pickCalibrationPointer(active);
+      activeFingerWorldPos = chosenPos.clone();
       fingerCursorMat.color.setHex(0x22c55e);
       fingerCursor.position.copy(activeFingerWorldPos);
       fingerCursor.visible = true;
-      if (tips[0].justPinched || tips[1].justPinched) {
-        recordCalibrationPoint(activeFingerWorldPos);
-      }
     } else {
       fingerCursor.visible = false;
       activeFingerWorldPos = null;
@@ -1277,7 +1474,7 @@ function updateHands(dt) {
     return;
   }
 
-  // HUD周辺に指が近づいたら水色の指先ガイド点を表示 (タップしやすくする)
+  // HUD周辺に指が近づいたら水色の指先ガイド点を表示
   hudGroup.getWorldPosition(tmpHudWorld);
   let nearestTip = null;
   let nearestDist = 0.28;
@@ -1315,7 +1512,7 @@ function triggerVRButton(id) {
 }
 
 // ============================================================================
-// 11. Bluetoothキーボード入力捕捉
+// 12. Bluetoothキーボード入力捕捉
 // ============================================================================
 const pressedKeys = new Set();
 
@@ -1424,7 +1621,7 @@ function processLogicalKeyDown(code, originalEvent = null) {
   if (state.phase === 'calibrating') {
     if (code === 'Escape') {
       abortToMenu('位置合わせを中止しました');
-    } else if (code === 'Space' || code === 'Enter' || code === 'NumpadEnter') {
+    } else if (code === 'Space') {
       if (activeFingerWorldPos) recordCalibrationPoint(activeFingerWorldPos);
       else updateStatusText('人差し指先がカメラに映っていません。手を前にかざしてください。');
     }
@@ -1544,30 +1741,36 @@ function handleFineTune(e) {
   const stepPos = 0.002;
   const stepRot = THREE.MathUtils.degToRad(0.5);
   const stepScale = 0.006;
+  let moved = false;
 
   if (e.code === 'ArrowLeft') {
     if (e.shiftKey) keyboardRoot.rotateY(stepRot); else keyboardRoot.translateX(-stepPos);
-    return true;
-  }
-  if (e.code === 'ArrowRight') {
+    moved = true;
+  } else if (e.code === 'ArrowRight') {
     if (e.shiftKey) keyboardRoot.rotateY(-stepRot); else keyboardRoot.translateX(stepPos);
-    return true;
-  }
-  if (e.code === 'ArrowUp') {
+    moved = true;
+  } else if (e.code === 'ArrowUp') {
     if (e.shiftKey) keyboardRoot.translateY(stepPos); else keyboardRoot.translateZ(-stepPos);
-    return true;
-  }
-  if (e.code === 'ArrowDown') {
+    moved = true;
+  } else if (e.code === 'ArrowDown') {
     if (e.shiftKey) keyboardRoot.translateY(-stepPos); else keyboardRoot.translateZ(stepPos);
-    return true;
+    moved = true;
+  } else if (e.code === 'BracketLeft') {
+    keyboardRoot.scale.multiplyScalar(1 - stepScale);
+    moved = true;
+  } else if (e.code === 'BracketRight') {
+    keyboardRoot.scale.multiplyScalar(1 + stepScale);
+    moved = true;
   }
-  if (e.code === 'BracketLeft') { keyboardRoot.scale.multiplyScalar(1 - stepScale); return true; }
-  if (e.code === 'BracketRight') { keyboardRoot.scale.multiplyScalar(1 + stepScale); return true; }
-  return false;
+
+  if (moved && renderer.xr.isPresenting) {
+    anchorUpdateDebounce = 0.4;
+  }
+  return moved;
 }
 
 // ============================================================================
-// 12. 設定切替 & UI同期
+// 13. 設定切替 & UI同期
 // ============================================================================
 const selMode = document.getElementById('sel-mode');
 const selTime = document.getElementById('sel-time');
@@ -1619,7 +1822,7 @@ document.getElementById('btn-stop').addEventListener('click', (e) => { e.target.
 document.getElementById('btn-test').addEventListener('click', (e) => { e.target.blur(); startTestMode(); });
 
 // ============================================================================
-// 13. 3D HUD 描画
+// 14. 3D HUD 描画
 // ============================================================================
 function renderHUD() {
   const ctx = hudCtx;
@@ -1640,16 +1843,17 @@ function renderHUD() {
   const best = getBestScore(state.mode, state.duration);
 
   if (state.phase === 'calibrating') {
+    const stepInfo = CALIB_KEYS[state.calibStep];
     ctx.fillStyle = '#4ade80'; ctx.font = 'bold 46px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(`3点タッチ位置合わせ (${state.calibStep + 1} / 3)`, W / 2, 86);
+    ctx.fillText(`3点位置合わせ (${state.calibStep + 1} / 3)`, W / 2, 86);
     ctx.fillStyle = '#ffffff'; ctx.font = 'bold 58px sans-serif';
-    ctx.fillText(CALIB_KEYS[state.calibStep].name, W / 2, 178);
+    ctx.fillText(stepInfo.name, W / 2, 178);
     ctx.fillStyle = '#cbd5e1'; ctx.font = '31px sans-serif';
-    ctx.fillText('実物キー中央に「人差し指先」を乗せて', W / 2, 256);
-    ctx.fillStyle = '#7dd3fc'; ctx.font = 'bold 33px sans-serif';
-    ctx.fillText('もう片方の手で [ピンチ] または [Space] で確定', W / 2, 314);
-    ctx.fillStyle = '#94a3b8'; ctx.font = '25px sans-serif';
-    ctx.fillText('完了すると青い枠が自動で消えます (中止は右上の赤いボタン)', W / 2, 372);
+    ctx.fillText('実物キー中央に「人差し指先 (緑の丸)」を乗せて', W / 2, 256);
+    ctx.fillStyle = '#7dd3fc'; ctx.font = 'bold 36px sans-serif';
+    ctx.fillText('もう片方の手で [Space] キーを押して確定', W / 2, 316);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '24px sans-serif';
+    ctx.fillText('※ピンチは無効です / 中止は Esc または右上の赤いボタン', W / 2, 372);
   }
   else if (state.phase === 'testing') {
     const eligible = getEligibleCodes();
@@ -1665,7 +1869,7 @@ function renderHUD() {
     const hasFocus = document.hasFocus();
     ctx.fillStyle = hasFocus ? '#7dd3fc' : '#f87171';
     ctx.font = 'bold 26px sans-serif';
-    ctx.fillText(`ブラウザフォーカス: ${hasFocus ? 'OK' : 'OFF'}   |   モード: ${renderer.xr.isPresenting ? 'MR中' : '2D画面'}`, W / 2, 176);
+    ctx.fillText(`フォーカス: ${hasFocus ? 'OK' : 'OFF'}   |   ${state.anchorStatus}`, W / 2, 176);
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.fillRect(42, 202, W - 84, 152);
@@ -1749,20 +1953,20 @@ function renderHUD() {
   else {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 46px sans-serif';
-    ctx.fillText('MR KEYBOARD MOGURA', W / 2, 70);
+    ctx.fillText('MR KEYBOARD MOGURA', W / 2, 68);
 
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 36px sans-serif';
-    ctx.fillText('下のボタンをタップ / [Space] でスタート', W / 2, 136);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 34px sans-serif';
+    ctx.fillText('下のボタンをタップ / [Space] でスタート', W / 2, 130);
 
-    ctx.fillStyle = '#e2e8f0'; ctx.font = '27px sans-serif';
-    ctx.fillText(`範囲[M]: ${modeObj.label}   |   時間[T]: ${state.duration}秒`, W / 2, 200);
-    ctx.fillText(`音[S]: ${soundObj.label}   |   ${guideObj.label}   |   BEST: ${best}`, W / 2, 248);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '26px sans-serif';
+    ctx.fillText(`範囲[M]: ${modeObj.label}   |   時間[T]: ${state.duration}秒`, W / 2, 192);
+    ctx.fillText(`音[S]: ${soundObj.label}   |   ${guideObj.label}   |   BEST: ${best}`, W / 2, 238);
 
     ctx.fillStyle = '#4ade80'; ctx.font = 'bold 26px sans-serif';
-    ctx.fillText('まずは「⌨ テスト」でキーボードの反応チェックができます', W / 2, 308);
+    ctx.fillText(`位置安定化: ${state.anchorStatus}`, W / 2, 302);
 
-    ctx.fillStyle = '#94a3b8'; ctx.font = '24px sans-serif';
-    ctx.fillText(`直近のキー受信: ${state.lastKeyInfo}`, W / 2, 368);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '23px sans-serif';
+    ctx.fillText(`見失ったら「両手1秒ピンチ」で目の前へ   |   受信: ${state.lastKeyInfo}`, W / 2, 362);
   }
 
   hudTex.needsUpdate = true;
@@ -1770,7 +1974,7 @@ function renderHUD() {
 }
 
 // ============================================================================
-// 14. WebXR (immersive-ar パススルー) セッション制御
+// 15. WebXR (immersive-ar パススルー + 空間アンカー) セッション制御
 // ============================================================================
 const btnAR = document.getElementById('btn-ar');
 let currentSession = null;
@@ -1802,7 +2006,7 @@ btnAR.addEventListener('click', async () => {
   }
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
-      optionalFeatures: ['local-floor', 'hand-tracking']
+      optionalFeatures: ['local-floor', 'hand-tracking', 'anchors']
     });
     currentSession = session;
     renderer.xr.setReferenceSpaceType('local-floor');
@@ -1810,13 +2014,20 @@ btnAR.addEventListener('click', async () => {
 
     deskGroup.visible = false;
     document.getElementById('overlay').style.display = 'none';
-    keyboardRoot.position.set(0, 0.78, -0.42);
-    keyboardRoot.rotation.set(0, 0, 0);
     keyboardRoot.scale.set(1, 1, 1);
 
-    startCalibration();
+    anchorRestoreAttempted = false;
+    initialPlacementPending = true;
+
+    const restored = await tryRestorePersistentAnchor(session);
+    anchorRestoreAttempted = true;
+    if (!restored) {
+      state.anchorStatus = '未固定 (3点合わせで固定)';
+      startCalibration();
+    }
 
     session.addEventListener('end', () => {
+      releaseActiveAnchor();
       currentSession = null;
       deskGroup.visible = true;
       document.getElementById('overlay').style.display = 'flex';
@@ -1831,7 +2042,7 @@ btnAR.addEventListener('click', async () => {
 });
 
 // ============================================================================
-// 15. メインループ
+// 16. メインループ (XRFrameを受け取りアンカーへ追従)
 // ============================================================================
 let lastTime = performance.now();
 
@@ -1883,12 +2094,13 @@ function updateKeyVisuals(dt, nowSec) {
   }
 }
 
-renderer.setAnimationLoop((nowMs) => {
+renderer.setAnimationLoop((nowMs, frame) => {
   const dt = Math.min(0.05, (nowMs - lastTime) / 1000);
   lastTime = nowMs;
   const nowSec = nowMs * 0.001;
 
-  updateHands(dt);
+  updateSpatialAnchor(frame, dt);
+  updateHands(dt, frame);
   updateGame(dt);
   updateKeyVisuals(dt, nowSec);
   updateFX(dt);
