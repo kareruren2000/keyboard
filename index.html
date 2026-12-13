@@ -13,8 +13,16 @@
     user-select: none;
   }
   #canvas-container { position: fixed; inset: 0; }
+  #xr-dom-overlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 5;
+  }
+  #key-trap {
+    position: fixed; left: -9999px; top: 0;
+    width: 1px; height: 1px; opacity: 0.01;
+    border: 0; padding: 0; background: transparent; color: transparent;
+  }
   #overlay {
-    position: fixed; inset: 0; pointer-events: none;
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
     display: flex; flex-direction: column; justify-content: space-between;
     padding: 14px;
   }
@@ -23,7 +31,7 @@
     pointer-events: auto;
   }
   .panel {
-    background: rgba(15, 22, 34, 0.85);
+    background: rgba(15, 22, 34, 0.86);
     border: 1px solid rgba(56, 189, 248, 0.35);
     border-radius: 12px;
     padding: 10px 14px;
@@ -32,11 +40,11 @@
   }
   .title { font-size: 16px; font-weight: 700; color: #38bdf8; letter-spacing: 0.03em; }
   .sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .controls { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
   button, select {
     background: #1e293b; color: #f8fafc;
     border: 1px solid #475569; border-radius: 8px;
-    padding: 8px 12px; font-size: 13px; font-weight: 600;
+    padding: 7px 11px; font-size: 13px; font-weight: 600;
     cursor: pointer; transition: 0.15s;
   }
   button:hover, select:hover { border-color: #38bdf8; background: #26354d; }
@@ -44,7 +52,14 @@
     background: linear-gradient(135deg, #0284c7, #2563eb);
     border-color: #38bdf8; color: #fff;
   }
-  button.primary:hover { filter: brightness(1.12); }
+  button.danger {
+    background: linear-gradient(135deg, #b91c1c, #dc2626);
+    border-color: #f87171; color: #fff;
+  }
+  button.test-btn {
+    background: linear-gradient(135deg, #4338ca, #6366f1);
+    border-color: #818cf8; color: #fff;
+  }
   button.ar-btn {
     background: linear-gradient(135deg, #059669, #0d9488);
     border-color: #34d399; color: #fff;
@@ -56,7 +71,7 @@
     display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: flex-end;
     pointer-events: auto;
   }
-  .help-box { font-size: 12px; line-height: 1.55; color: #cbd5e1; max-width: 680px; }
+  .help-box { font-size: 12px; line-height: 1.55; color: #cbd5e1; max-width: 720px; }
   .kbd {
     display: inline-block; padding: 1px 6px; border-radius: 4px;
     background: #1e293b; border: 1px solid #475569;
@@ -67,7 +82,6 @@
     background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4);
     font-size: 12px; color: #7dd3fc;
   }
-  #xr-hidden-info { display: none; }
 </style>
 <script type="importmap">
 {
@@ -80,15 +94,22 @@
 <body>
 <div id="canvas-container"></div>
 
+<!-- WebXR dom-overlay & ハードウェアキーボード捕捉用隠し入力 -->
+<div id="xr-dom-overlay">
+  <input id="key-trap" type="text" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-hidden="true" />
+</div>
+
 <div id="overlay">
   <div class="top-bar">
     <div class="panel">
       <div class="title">MR KEYBOARD MOGURA <span style="font-size:12px;color:#94a3b8;">for iClever IC-BK22</span></div>
-      <div class="sub" id="status-text">Bluetoothキーボード接続OK / Spaceでスタート（PCテスト可）</div>
+      <div class="sub" id="status-text">Spaceでスタート / テストモードでキーボード反応を確認できます</div>
     </div>
     <div class="panel controls">
       <button id="btn-ar" class="ar-btn">MR (パススルー) で開始</button>
-      <button id="btn-start" class="primary">スタート (Space)</button>
+      <button id="btn-start" class="primary">▶ スタート</button>
+      <button id="btn-stop" class="danger">■ 中止</button>
+      <button id="btn-test" class="test-btn">⌨ テストモード</button>
       <select id="sel-mode" title="出題範囲">
         <option value="alpha_numpad_all">A-Z + テンキー全部</option>
         <option value="alpha_numpad_digits">A-Z + テンキー数字(0-9)</option>
@@ -107,7 +128,8 @@
         <option value="arcade">音: アーケード音階</option>
         <option value="mute">音: ミュート</option>
       </select>
-      <select id="sel-guide" title="ガイド表示">
+      <select id="sel-guide" title="枠の表示">
+        <option value="off">枠: OFF (非表示)</option>
         <option value="normal" selected>枠: 標準</option>
         <option value="bright">枠: くっきり</option>
         <option value="minimal">枠: 最小限</option>
@@ -119,23 +141,23 @@
     <div class="panel help-box">
       <div>
         <b>【MR位置合わせ】</b>
-        MR開始後、待機中に <span class="kbd">C</span> (またはHUDの「位置合わせ」を指タップ) →
-        <b>①Esc → ②最右上(電卓) → ③左下Ctrl</b> の順に人差し指先を当てて、反対の手で <span class="kbd">Space</span> (またはピンチ) で確定！
+        MR開始後、<b>①Esc → ②最右上(電卓) → ③左下Ctrl</b> の順に人差し指先を当てて反対の手でピンチ(または<span class="kbd">Space</span>)。完了すると青い枠が自動で消えます！
       </div>
       <div>
-        <b>【待機中ショートカット】</b>
+        <b>【ショートカット】</b>
         <span class="kbd">Space</span> 開始 /
+        <span class="kbd">Esc</span> 中止 /
+        <span class="kbd">F6</span> テストモード /
         <span class="kbd">C</span> 3点位置合わせ /
+        <span class="kbd">G</span> 枠ON/OFF /
         <span class="kbd">S</span> 音色 /
         <span class="kbd">T</span> 時間 /
         <span class="kbd">M</span> 範囲 /
-        <span class="kbd">G</span> 枠表示 /
-        <span class="kbd">↑↓←→</span> 位置微調整 (<span class="kbd">Shift</span>+上下で高さ・左右で回転, <span class="kbd">[</span><span class="kbd">]</span>でサイズ) /
-        プレイ中 <span class="kbd">Esc</span> で中断
+        <span class="kbd">↑↓←→</span> 位置微調整
       </div>
     </div>
     <div class="panel">
-      <span class="status-pill" id="last-key-pill">キー入力テスト: 押すと反応します</span>
+      <span class="status-pill" id="last-key-pill">入力テスト: 受信 0 回</span>
     </div>
   </div>
 </div>
@@ -144,16 +166,14 @@
 import * as THREE from 'three';
 
 // ============================================================================
-// 1. iClever IC-BK22 物理レイアウト定義 (写真実測 + 外寸 366mm x 125mm)
+// 1. iClever IC-BK22 物理レイアウト定義 (外寸 366mm x 125mm)
 // ============================================================================
-// 1u = 17.85mm (346mm / 19.35u ≒ 17.88mm)
-const BASE_U = 0.01785; // meters
+const BASE_U = 0.01785;
 const NUMPAD_GAP_U = 0.35;
 const ROW0_H = 0.68;
 const ROW0_GAP = 0.12;
 const KEY_GAP_M = 0.0018;
 
-// Y(ローカルZ)行中心計算: Row0 top = 0 から下へ
 const ROW_Y_TOP = [
   0.0,
   ROW0_H + ROW0_GAP,
@@ -162,10 +182,9 @@ const ROW_Y_TOP = [
   ROW0_H + ROW0_GAP + 3.0,
   ROW0_H + ROW0_GAP + 4.0
 ];
-const TOTAL_W_U = 15.0 + NUMPAD_GAP_U + 4.0; // 19.35u
-const TOTAL_H_U = ROW0_H + ROW0_GAP + 5.0;   // 5.80u
+const TOTAL_W_U = 15.0 + NUMPAD_GAP_U + 4.0;
+const TOTAL_H_U = ROW0_H + ROW0_GAP + 5.0;
 
-// ローカル座標変換 (キーボード中心が (0, 0, 0))
 function uToLocalX(uCenter) { return (uCenter - TOTAL_W_U / 2) * BASE_U; }
 function uToLocalZ(vCenter) { return (vCenter - TOTAL_H_U / 2) * BASE_U; }
 
@@ -182,18 +201,16 @@ function buildICBK22Layout() {
       keys.push({
         code: it.code,
         label: it.label,
-        group: it.group || 'other', // 'alpha' | 'numpad_digit' | 'numpad_op' | 'other'
+        group: it.group || 'other',
         x: uToLocalX(uCenter),
         z: uToLocalZ(vCenter),
         w: w * BASE_U - KEY_GAP_M,
-        d: h * BASE_U - KEY_GAP_M,
-        uCenter, vCenter
+        d: h * BASE_U - KEY_GAP_M
       });
       cx += w;
     }
   };
 
-  // --- Row 0 (Function Row: 14 keys = 15.0u -> ~1.0714u each) ---
   const fW = 15.0 / 14;
   addRow(0, ROW0_H, 0, [
     { code: 'Escape', label: 'Esc', w: fW },
@@ -211,7 +228,6 @@ function buildICBK22Layout() {
     { code: 'F12', label: 'F12', w: fW },
     { code: 'Delete', label: 'Del', w: fW },
   ]);
-  // Numpad Row 0 (BT1, BT2, BT3, Calc)
   addRow(0, ROW0_H, 15.0 + NUMPAD_GAP_U, [
     { code: 'BT1', label: 'BT1' },
     { code: 'BT2', label: 'BT2' },
@@ -219,7 +235,6 @@ function buildICBK22Layout() {
     { code: 'LaunchCalculator', label: '電卓' },
   ]);
 
-  // --- Row 1 (Number Row: 15 keys, 1.0u each) ---
   addRow(1, 1.0, 0, [
     { code: 'Backquote', label: '半/全' },
     { code: 'Digit1', label: '1' },
@@ -237,7 +252,6 @@ function buildICBK22Layout() {
     { code: 'IntlYen', label: '¥' },
     { code: 'Backspace', label: 'BS' },
   ]);
-  // Numpad Row 1
   addRow(1, 1.0, 15.0 + NUMPAD_GAP_U, [
     { code: 'NumLock', label: 'Num' },
     { code: 'NumpadDivide', label: '/', group: 'numpad_op' },
@@ -245,7 +259,6 @@ function buildICBK22Layout() {
     { code: 'NumpadSubtract', label: '-', group: 'numpad_op' },
   ]);
 
-  // --- Row 2 (QWERTY Row) ---
   addRow(2, 1.0, 0, [
     { code: 'Tab', label: 'Tab', w: 1.45 },
     { code: 'KeyQ', label: 'Q', group: 'alpha' },
@@ -262,7 +275,6 @@ function buildICBK22Layout() {
     { code: 'BracketRight', label: '[' },
     { code: 'Enter', label: 'Enter', w: 1.55, h: 2.0 },
   ]);
-  // Numpad Row 2
   addRow(2, 1.0, 15.0 + NUMPAD_GAP_U, [
     { code: 'Numpad7', label: '7', group: 'numpad_digit' },
     { code: 'Numpad8', label: '8', group: 'numpad_digit' },
@@ -270,7 +282,6 @@ function buildICBK22Layout() {
     { code: 'NumpadAdd', label: '+', group: 'numpad_op', h: 2.0 },
   ]);
 
-  // --- Row 3 (ASDF Row) ---
   addRow(3, 1.0, 0, [
     { code: 'CapsLock', label: 'Caps', w: 1.72 },
     { code: 'KeyA', label: 'A', group: 'alpha' },
@@ -286,14 +297,12 @@ function buildICBK22Layout() {
     { code: 'Quote', label: ':' },
     { code: 'Backslash', label: ']' },
   ]);
-  // Numpad Row 3
   addRow(3, 1.0, 15.0 + NUMPAD_GAP_U, [
     { code: 'Numpad4', label: '4', group: 'numpad_digit' },
     { code: 'Numpad5', label: '5', group: 'numpad_digit' },
     { code: 'Numpad6', label: '6', group: 'numpad_digit' },
   ]);
 
-  // --- Row 4 (ZXCV Row) ---
   addRow(4, 1.0, 0, [
     { code: 'ShiftLeft', label: 'Shift', w: 2.22 },
     { code: 'KeyZ', label: 'Z', group: 'alpha' },
@@ -309,7 +318,6 @@ function buildICBK22Layout() {
     { code: 'IntlRo', label: '\\' },
     { code: 'ShiftRight', label: 'Shift', w: 1.78 },
   ]);
-  // Numpad Row 4
   addRow(4, 1.0, 15.0 + NUMPAD_GAP_U, [
     { code: 'Numpad1', label: '1', group: 'numpad_digit' },
     { code: 'Numpad2', label: '2', group: 'numpad_digit' },
@@ -317,7 +325,6 @@ function buildICBK22Layout() {
     { code: 'NumpadEnter', label: 'Ent', group: 'numpad_op', h: 2.0 },
   ]);
 
-  // --- Row 5 (Bottom Row) ---
   addRow(5, 1.0, 0, [
     { code: 'ControlLeft', label: 'Ctrl', w: 1.25 },
     { code: 'Fn', label: 'Fn', w: 1.0 },
@@ -333,7 +340,6 @@ function buildICBK22Layout() {
     { code: 'ArrowDown', label: '↑↓', w: 1.0 },
     { code: 'ArrowRight', label: '→', w: 1.0 },
   ]);
-  // Numpad Row 5
   addRow(5, 1.0, 15.0 + NUMPAD_GAP_U, [
     { code: 'Numpad0', label: '0', group: 'numpad_digit', w: 2.0 },
     { code: 'NumpadDecimal', label: '.', group: 'numpad_op', w: 1.0 },
@@ -345,7 +351,6 @@ function buildICBK22Layout() {
 const KEY_DEFS = buildICBK22Layout();
 const KEY_MAP = new Map(KEY_DEFS.map(k => [k.code, k]));
 
-// キャリブレーション用 3基準キー (すべてシール無しの外周コーナー)
 const CALIB_KEYS = [
   { code: 'Escape', name: '① 左上 [Esc]' },
   { code: 'LaunchCalculator', name: '② 最右上 [電卓キー]' },
@@ -353,15 +358,14 @@ const CALIB_KEYS = [
 ];
 
 // ============================================================================
-// 2. Web Audio API 打鍵音・効果音シンセサイザー (外部ファイル不要)
+// 2. Web Audio API 打鍵音・効果音シンセサイザー
 // ============================================================================
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.noiseBuf = null;
-    this.profile = 'thock'; // thock | clicky | typewriter | arcade | mute
+    this.profile = 'thock';
   }
-
   ensure() {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -373,43 +377,24 @@ class SoundEngine {
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
   }
-
   playKey(type = 'normal', combo = 0) {
     if (this.profile === 'mute') return;
     this.ensure();
     const now = this.ctx.currentTime;
+    if (type === 'bad') { this.playBuzzer(now); return; }
 
-    if (type === 'bad') {
-      this.playBuzzer(now);
-      return;
-    }
+    if (this.profile === 'thock') this._thock(now, type === 'gold' ? 1.25 : 1.0);
+    else if (this.profile === 'clicky') this._clicky(now, type === 'gold' ? 1.2 : 1.0);
+    else if (this.profile === 'typewriter') this._typewriter(now, combo);
+    else if (this.profile === 'arcade') this._arcade(now, combo, type === 'gold');
 
-    // ベース打鍵音
-    if (this.profile === 'thock') {
-      this._thock(now, type === 'gold' ? 1.25 : 1.0);
-    } else if (this.profile === 'clicky') {
-      this._clicky(now, type === 'gold' ? 1.2 : 1.0);
-    } else if (this.profile === 'typewriter') {
-      this._typewriter(now, combo);
-    } else if (this.profile === 'arcade') {
-      this._arcade(now, combo, type === 'gold');
-    }
-
-    // ボーナス・ヒット追加サウンド
-    if (type === 'gold') {
-      this._sparkle(now);
-    } else if (type === 'hit' && this.profile !== 'arcade') {
-      this._confirmPing(now, combo);
-    } else if (type === 'miss') {
-      this._softMiss(now);
-    }
+    if (type === 'gold') this._sparkle(now);
+    else if (type === 'hit' && this.profile !== 'arcade') this._confirmPing(now, combo);
+    else if (type === 'miss') this._softMiss(now);
   }
-
   _thock(t, pitchMul) {
     const c = this.ctx;
-    // コトッとした低域ボディ
-    const osc = c.createOscillator();
-    const g = c.createGain();
+    const osc = c.createOscillator(); const g = c.createGain();
     osc.type = 'triangle';
     const base = (220 + (Math.random() - 0.5) * 28) * pitchMul;
     osc.frequency.setValueAtTime(base * 1.45, t);
@@ -419,157 +404,111 @@ class SoundEngine {
     osc.connect(g).connect(c.destination);
     osc.start(t); osc.stop(t + 0.06);
 
-    // 柔らかいプラスチック底打ちノイズ
-    const n = c.createBufferSource();
-    n.buffer = this.noiseBuf;
-    const f = c.createBiquadFilter();
-    f.type = 'bandpass'; f.frequency.value = 900 * pitchMul; f.Q.value = 1.4;
+    const n = c.createBufferSource(); n.buffer = this.noiseBuf;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900 * pitchMul; f.Q.value = 1.4;
     const ng = c.createGain();
-    ng.gain.setValueAtTime(0.22, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
+    ng.gain.setValueAtTime(0.22, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
     n.connect(f).connect(ng).connect(c.destination);
     n.start(t); n.stop(t + 0.03);
   }
-
   _clicky(t, pitchMul) {
     const c = this.ctx;
-    // 鋭い青軸クリックスナップ
-    const n = c.createBufferSource();
-    n.buffer = this.noiseBuf;
-    const f = c.createBiquadFilter();
-    f.type = 'highpass'; f.frequency.value = 3200;
+    const n = c.createBufferSource(); n.buffer = this.noiseBuf;
+    const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 3200;
     const ng = c.createGain();
-    ng.gain.setValueAtTime(0.34, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.011);
+    ng.gain.setValueAtTime(0.34, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.011);
     n.connect(f).connect(ng).connect(c.destination);
     n.start(t); n.stop(t + 0.014);
 
-    // 高域クリックトーン
-    const click = c.createOscillator();
-    const cg = c.createGain();
+    const click = c.createOscillator(); const cg = c.createGain();
     click.type = 'square';
     click.frequency.setValueAtTime((4200 + Math.random() * 400) * pitchMul, t);
     click.frequency.exponentialRampToValueAtTime(1600, t + 0.009);
-    cg.gain.setValueAtTime(0.14, t);
-    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.012);
+    cg.gain.setValueAtTime(0.14, t); cg.gain.exponentialRampToValueAtTime(0.001, t + 0.012);
     click.connect(cg).connect(c.destination);
     click.start(t); click.stop(t + 0.014);
-
-    // 12ms後の底打ち音
     this._thock(t + 0.011, 1.15 * pitchMul);
   }
-
   _typewriter(t, combo) {
     const c = this.ctx;
-    // 金属活字バーの打撃音
-    const n = c.createBufferSource();
-    n.buffer = this.noiseBuf;
-    const f = c.createBiquadFilter();
-    f.type = 'bandpass'; f.frequency.value = 2100 + Math.random() * 400; f.Q.value = 3.0;
+    const n = c.createBufferSource(); n.buffer = this.noiseBuf;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2100 + Math.random() * 400; f.Q.value = 3.0;
     const ng = c.createGain();
-    ng.gain.setValueAtTime(0.4, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
+    ng.gain.setValueAtTime(0.4, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
     n.connect(f).connect(ng).connect(c.destination);
     n.start(t); n.stop(t + 0.026);
 
-    const osc = c.createOscillator();
-    const g = c.createGain();
+    const osc = c.createOscillator(); const g = c.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(520 + Math.random() * 80, t);
     osc.frequency.exponentialRampToValueAtTime(130, t + 0.03);
-    g.gain.setValueAtTime(0.18, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+    g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
     osc.connect(g).connect(c.destination);
     osc.start(t); osc.stop(t + 0.04);
 
-    // 10コンボ毎にタイプライターの「チーン！」ベル
     if (combo > 0 && combo % 10 === 0) {
-      const bell = c.createOscillator();
-      const bg = c.createGain();
-      bell.type = 'sine';
-      bell.frequency.setValueAtTime(2637, t + 0.02); // E7
-      bg.gain.setValueAtTime(0.22, t + 0.02);
-      bg.gain.exponentialRampToValueAtTime(0.0008, t + 0.55);
+      const bell = c.createOscillator(); const bg = c.createGain();
+      bell.type = 'sine'; bell.frequency.setValueAtTime(2637, t + 0.02);
+      bg.gain.setValueAtTime(0.22, t + 0.02); bg.gain.exponentialRampToValueAtTime(0.0008, t + 0.55);
       bell.connect(bg).connect(c.destination);
       bell.start(t + 0.02); bell.stop(t + 0.58);
     }
   }
-
   _arcade(t, combo, isGold) {
     const c = this.ctx;
-    // ペンタトニック音階が駆け上がる
     const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
     const freq = scale[combo % scale.length] * (isGold ? 1.5 : 1.0);
-    const osc = c.createOscillator();
-    const g = c.createGain();
+    const osc = c.createOscillator(); const g = c.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq, t);
     osc.frequency.exponentialRampToValueAtTime(freq * 1.03, t + 0.09);
-    g.gain.setValueAtTime(0.24, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    g.gain.setValueAtTime(0.24, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
     osc.connect(g).connect(c.destination);
     osc.start(t); osc.stop(t + 0.15);
     this._thock(t, 1.3);
   }
-
   _confirmPing(t, combo) {
     const c = this.ctx;
-    const osc = c.createOscillator();
-    const g = c.createGain();
+    const osc = c.createOscillator(); const g = c.createGain();
     osc.type = 'sine';
-    const pitch = 660 * Math.pow(1.035, Math.min(combo, 24));
-    osc.frequency.setValueAtTime(pitch, t);
-    g.gain.setValueAtTime(0.11, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    osc.frequency.setValueAtTime(660 * Math.pow(1.035, Math.min(combo, 24)), t);
+    g.gain.setValueAtTime(0.11, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
     osc.connect(g).connect(c.destination);
     osc.start(t); osc.stop(t + 0.1);
   }
-
   _sparkle(t) {
     const c = this.ctx;
     [1046.5, 1318.5, 1567.98, 2093.0].forEach((f, idx) => {
-      const osc = c.createOscillator();
-      const g = c.createGain();
-      osc.type = 'sine';
-      const st = t + idx * 0.04;
+      const osc = c.createOscillator(); const g = c.createGain();
+      osc.type = 'sine'; const st = t + idx * 0.04;
       osc.frequency.setValueAtTime(f, st);
-      g.gain.setValueAtTime(0.16, st);
-      g.gain.exponentialRampToValueAtTime(0.001, st + 0.22);
+      g.gain.setValueAtTime(0.16, st); g.gain.exponentialRampToValueAtTime(0.001, st + 0.22);
       osc.connect(g).connect(c.destination);
       osc.start(st); osc.stop(st + 0.24);
     });
   }
-
   _softMiss(t) {
     const c = this.ctx;
-    const osc = c.createOscillator();
-    const g = c.createGain();
+    const osc = c.createOscillator(); const g = c.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(190, t);
-    osc.frequency.exponentialRampToValueAtTime(110, t + 0.12);
-    g.gain.setValueAtTime(0.18, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    osc.frequency.setValueAtTime(190, t); osc.frequency.exponentialRampToValueAtTime(110, t + 0.12);
+    g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
     osc.connect(g).connect(c.destination);
     osc.start(t); osc.stop(t + 0.14);
   }
-
   playBuzzer(t = null) {
     if (this.profile === 'mute') return;
     this.ensure();
     const now = t ?? this.ctx.currentTime;
     const c = this.ctx;
     [145, 138].forEach(freq => {
-      const osc = c.createOscillator();
-      const g = c.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now);
-      g.gain.setValueAtTime(0.16, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      const osc = c.createOscillator(); const g = c.createGain();
+      osc.type = 'sawtooth'; osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.16, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       osc.connect(g).connect(c.destination);
       osc.start(now); osc.stop(now + 0.3);
     });
   }
-
   playSystem(kind) {
     if (this.profile === 'mute') return;
     this.ensure();
@@ -578,32 +517,33 @@ class SoundEngine {
     if (kind === 'start') {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
         const osc = c.createOscillator(); const g = c.createGain();
-        osc.type = 'triangle';
-        const st = now + i * 0.07;
+        osc.type = 'triangle'; const st = now + i * 0.07;
         osc.frequency.setValueAtTime(f, st);
-        g.gain.setValueAtTime(0.2, st);
-        g.gain.exponentialRampToValueAtTime(0.001, st + 0.18);
+        g.gain.setValueAtTime(0.2, st); g.gain.exponentialRampToValueAtTime(0.001, st + 0.18);
         osc.connect(g).connect(c.destination);
         osc.start(st); osc.stop(st + 0.2);
       });
     } else if (kind === 'finish') {
       [783.99, 659.25, 1046.5].forEach((f, i) => {
         const osc = c.createOscillator(); const g = c.createGain();
-        osc.type = 'triangle';
-        const st = now + i * 0.12;
+        osc.type = 'triangle'; const st = now + i * 0.12;
         osc.frequency.setValueAtTime(f, st);
-        g.gain.setValueAtTime(0.22, st);
-        g.gain.exponentialRampToValueAtTime(0.001, st + 0.35);
+        g.gain.setValueAtTime(0.22, st); g.gain.exponentialRampToValueAtTime(0.001, st + 0.35);
         osc.connect(g).connect(c.destination);
         osc.start(st); osc.stop(st + 0.38);
       });
+    } else if (kind === 'cancel') {
+      const osc = c.createOscillator(); const g = c.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, now); osc.frequency.exponentialRampToValueAtTime(220, now + 0.12);
+      g.gain.setValueAtTime(0.18, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(g).connect(c.destination);
+      osc.start(now); osc.stop(now + 0.15);
     } else if (kind === 'calib') {
       const osc = c.createOscillator(); const g = c.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.08);
-      g.gain.setValueAtTime(0.2, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.frequency.setValueAtTime(880, now); osc.frequency.exponentialRampToValueAtTime(1320, now + 0.08);
+      g.gain.setValueAtTime(0.2, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
       osc.connect(g).connect(c.destination);
       osc.start(now); osc.stop(now + 0.15);
     }
@@ -613,7 +553,7 @@ class SoundEngine {
 const sound = new SoundEngine();
 
 // ============================================================================
-// 3. ハイスコア管理 (localStorage)
+// 3. ハイスコア管理
 // ============================================================================
 const STORAGE_KEY = 'mr_kbd_mogura_icbk22_v1';
 function loadScores() {
@@ -638,105 +578,94 @@ function getBestScore(mode, duration) {
 }
 
 // ============================================================================
-// 4. Three.js + WebXR パススルー セットアップ
+// 4. Three.js + WebXR パススルー
 // ============================================================================
 const container = document.getElementById('canvas-container');
 const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.02, 20);
-// PCプレビュー時の初期カメラ位置 (机の上のキーボードを斜め手前から見下ろす)
-camera.position.set(0, 0.34, 0.28);
-camera.lookAt(0, 0.01, -0.02);
+camera.position.set(0, 0.35, 0.30);
+camera.lookAt(0, 0.02, -0.02);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setClearColor(0x000000, 0); // パススルー透過に必須
+renderer.setClearColor(0x000000, 0);
 renderer.xr.enabled = true;
 container.appendChild(renderer.domElement);
 
-// ライト
-const ambLight = new THREE.AmbientLight(0xffffff, 0.85);
-scene.add(ambLight);
+scene.add(new THREE.AmbientLight(0xffffff, 0.85));
 const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
 dirLight.position.set(0.5, 1.5, 0.8);
 scene.add(dirLight);
 
-// 非AR時(PCテスト用)のテーブル背景メッシュ (ARに入ったら非表示)
+// 非AR時(PCテスト用)の机背景
 const deskGroup = new THREE.Group();
-const deskMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.85 });
-const deskMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.9), deskMat);
+const deskMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.4, 0.9),
+  new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.85 })
+);
 deskMesh.rotation.x = -Math.PI / 2;
 deskMesh.position.y = -0.012;
 deskGroup.add(deskMesh);
 
-const chassisMat = new THREE.MeshStandardMaterial({ color: 0x1c2128, roughness: 0.5, metalness: 0.2 });
-const chassisMesh = new THREE.Mesh(new THREE.BoxGeometry(0.366, 0.01, 0.125), chassisMat);
+const chassisMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(0.366, 0.01, 0.125),
+  new THREE.MeshStandardMaterial({ color: 0x1c2128, roughness: 0.5, metalness: 0.2 })
+);
 chassisMesh.position.set(0, -0.006, -0.005);
 deskGroup.add(chassisMesh);
 scene.add(deskGroup);
 
 // ============================================================================
-// 5. キーボード3Dモデル & エフェクト構築
+// 5. キーボード3Dモデル
 // ============================================================================
 const keyboardRoot = new THREE.Group();
 scene.add(keyboardRoot);
 
-// キーボード外枠ガイド (MRで実物との位置合わせを目視しやすい)
-const boardOutlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.366, 0.002, 0.125));
 const boardOutlineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 });
-const boardOutline = new THREE.LineSegments(boardOutlineGeo, boardOutlineMat);
+const boardOutline = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(0.366, 0.002, 0.125)),
+  boardOutlineMat
+);
 boardOutline.position.set(0, 0.001, -0.005);
 keyboardRoot.add(boardOutline);
 
-// キートップ文字テクスチャ生成キャッシュ
 function makeKeyLabelTexture(text, isTarget) {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, 128, 128);
   ctx.font = text.length > 2 ? 'bold 34px sans-serif' : 'bold 58px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = isTarget ? 'rgba(224, 242, 254, 0.92)' : 'rgba(148, 163, 184, 0.45)';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = isTarget ? 'rgba(224, 242, 254, 0.95)' : 'rgba(148, 163, 184, 0.45)';
   ctx.fillText(text, 64, 66);
-  const tex = new THREE.CanvasTexture(c);
-  tex.needsUpdate = true;
-  return tex;
+  return new THREE.CanvasTexture(c);
 }
 
-// お邪魔「×」テクスチャ
 function makeSymbolTexture(symbol, color) {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 128;
   const ctx = c.getContext('2d');
   ctx.font = 'bold 92px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 16;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 16;
   ctx.fillText(symbol, 64, 68);
   return new THREE.CanvasTexture(c);
 }
 const TEX_BAD_X = makeSymbolTexture('×', '#ff3b5c');
 const TEX_GOLD_STAR = makeSymbolTexture('★', '#ffe066');
 
-// 各キーの3Dオブジェクト群
 const keyVisuals = new Map();
 
 for (const def of KEY_DEFS) {
   const group = new THREE.Group();
   group.position.set(def.x, 0, def.z);
 
-  // 1) キー枠線 (通常はうっすら表示してパススルーを邪魔しない)
-  const frameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(def.w, 0.0025, def.d));
-  const frameMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.3 });
-  const frame = new THREE.LineSegments(frameGeo, frameMat);
+  const frameMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 });
+  const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(def.w, 0.0025, def.d)), frameMat);
   frame.position.y = 0.0015;
   group.add(frame);
 
-  // 2) キー表面のベース面 (押下時やエラー時にフラッシュ)
   const capMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false
   });
@@ -745,63 +674,57 @@ for (const def of KEY_DEFS) {
   cap.position.y = 0.002;
   group.add(cap);
 
-  // 3) 文字ラベル (シールが貼ってあってもMR上で判別できる)
   const labelMat = new THREE.MeshBasicMaterial({
     map: makeKeyLabelTexture(def.label, def.group !== 'other'),
     transparent: true, opacity: 0.55, depthWrite: false
   });
-  const labelMesh = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(def.w, def.d) * 0.9, Math.min(def.w, def.d) * 0.9), labelMat);
+  const labelMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(Math.min(def.w, def.d) * 0.9, Math.min(def.w, def.d) * 0.9),
+    labelMat
+  );
   labelMesh.rotation.x = -Math.PI / 2;
   labelMesh.position.y = 0.0032;
   group.add(labelMesh);
 
-  // 4) もぐら発光ブロック (ニョキッと飛び出す3Dビーコン)
+  // もぐら発光ブロック
   const moleGroup = new THREE.Group();
   moleGroup.visible = false;
 
   const moleBodyMat = new THREE.MeshStandardMaterial({
     color: 0x00f0ff, emissive: 0x00e5ff, emissiveIntensity: 1.4,
-    transparent: true, opacity: 0.82, roughness: 0.2
+    transparent: true, opacity: 0.85, roughness: 0.2
   });
   const moleBody = new THREE.Mesh(new THREE.BoxGeometry(def.w * 0.82, 0.022, def.d * 0.82), moleBodyMat);
   moleBody.position.y = 0.011;
   moleGroup.add(moleBody);
 
-  // 光柱オーラ (上空から押す位置をわかりやすくガイド)
   const beamMat = new THREE.MeshBasicMaterial({
-    color: 0x00f0ff, transparent: true, opacity: 0.28,
+    color: 0x00f0ff, transparent: true, opacity: 0.3,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
   });
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(def.w * 0.32, def.w * 0.48, 0.065, 16, 1, true), beamMat);
   beam.position.y = 0.036;
   moleGroup.add(beam);
 
-  // 残り時間リング (足元で縮んでいく枠)
-  const ringGeo = new THREE.RingGeometry(def.w * 0.45, def.w * 0.58, 24);
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false
   });
-  const ring = new THREE.Mesh(ringGeo, ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(def.w * 0.45, def.w * 0.58, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.004;
   moleGroup.add(ring);
 
-  // 頭上アイコン (ゴールド★ / お邪魔×)
-  const iconMat = new THREE.MeshBasicMaterial({
-    map: TEX_GOLD_STAR, transparent: true, opacity: 0.95, depthWrite: false
-  });
+  const iconMat = new THREE.MeshBasicMaterial({ map: TEX_GOLD_STAR, transparent: true, opacity: 0.95, depthWrite: false });
   const icon = new THREE.Mesh(new THREE.PlaneGeometry(0.016, 0.016), iconMat);
   icon.position.y = 0.038;
   icon.visible = false;
   moleGroup.add(icon);
-
   group.add(moleGroup);
 
-  // 5) キャリブレーション用ターゲットマーカー
-  const calibMat = new THREE.MeshBasicMaterial({
-    color: 0x22c55e, transparent: true, opacity: 0.95, side: THREE.DoubleSide
-  });
-  const calibRing = new THREE.Mesh(new THREE.RingGeometry(0.005, 0.011, 24), calibMat);
+  const calibRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.005, 0.011, 24),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.95, side: THREE.DoubleSide })
+  );
   calibRing.rotation.x = -Math.PI / 2;
   calibRing.position.y = 0.006;
   calibRing.visible = false;
@@ -816,12 +739,11 @@ for (const def of KEY_DEFS) {
 }
 
 // ============================================================================
-// 6. 3DフローティングHUD (キーボード奥に浮かぶスコアボード＆指タッチボタン)
+// 6. 3DフローティングHUD & 指タップ3Dボタン (中止ボタン・テストモード・枠OFF含む)
 // ============================================================================
 const hudGroup = new THREE.Group();
-// キーボード奥側の上空に斜め手前向きで配置
-hudGroup.position.set(0, 0.135, -0.115);
-hudGroup.rotation.x = -0.32;
+hudGroup.position.set(0, 0.168, -0.118);
+hudGroup.rotation.x = -0.28;
 keyboardRoot.add(hudGroup);
 
 const hudCanvas = document.createElement('canvas');
@@ -835,25 +757,24 @@ const hudMesh = new THREE.Mesh(
 );
 hudGroup.add(hudMesh);
 
-// 3D指タップ用ボタン (HUDの下辺に配置)
 const vrButtons = [];
-function createVRButton(id, label, xPos, w, colorHex) {
+function createVRButton(id, label, xPos, yPos, w, colorHex, phases) {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 84;
+  c.width = 280; c.height = 84;
   const ctx = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c);
-  const draw = (text, active = false) => {
-    ctx.clearRect(0, 0, 256, 84);
-    ctx.fillStyle = active ? '#0284c7' : colorHex;
-    ctx.strokeStyle = '#7dd3fc';
+  const draw = (text, bgHex = colorHex) => {
+    ctx.clearRect(0, 0, 280, 84);
+    ctx.fillStyle = bgHex;
+    ctx.strokeStyle = 'rgba(224,242,254,0.85)';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.roundRect(6, 6, 244, 72, 16);
+    ctx.roundRect(6, 6, 268, 72, 16);
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 30px sans-serif';
+    ctx.font = 'bold 28px sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 44);
+    ctx.fillText(text, 140, 44);
     tex.needsUpdate = true;
   };
   draw(label);
@@ -861,43 +782,60 @@ function createVRButton(id, label, xPos, w, colorHex) {
     new THREE.PlaneGeometry(w, 0.032),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide })
   );
-  mesh.position.set(xPos, -0.095, 0.008);
+  mesh.position.set(xPos, yPos, 0.008);
   hudGroup.add(mesh);
-  const btn = { id, mesh, draw, w, h: 0.032, cooldown: 0 };
+  const btn = { id, mesh, draw, w, h: 0.032, phases, cooldown: 0 };
   vrButtons.push(btn);
   return btn;
 }
 
-const btnVRStart = createVRButton('start', '▶ スタート', -0.125, 0.105, '#0369a1');
-const btnVRCalib = createVRButton('calib', '◎ 3点位置合', -0.010, 0.105, '#0f766e');
-const btnVRSound = createVRButton('sound', '♪ 音色切替',  0.105, 0.105, '#334155');
+// メニュー / リザルト画面用 (2段 × 3列)
+createVRButton('start', '▶ スタート',   -0.122, -0.096, 0.112, '#0369a1', ['menu', 'result']);
+createVRButton('test',  '⌨ テスト',      0.000, -0.096, 0.112, '#4338ca', ['menu', 'result']);
+createVRButton('calib', '◎ 3点位置合',   0.122, -0.096, 0.112, '#0f766e', ['menu', 'result']);
+
+const btnVRGuide = createVRButton('guide', '枠: 標準', -0.122, -0.134, 0.112, '#334155', ['menu', 'result']);
+createVRButton('sound', '♪ 音色切替',    0.000, -0.134, 0.112, '#334155', ['menu', 'result']);
+createVRButton('exit',  '✕ MR終了',      0.122, -0.134, 0.112, '#7f1d1d', ['menu', 'result']);
+
+// プレイ中 / キャリブレーション中用: 大きな「■ 中止」ボタン
+createVRButton('stop', '■ 中止 (戻る)', 0.000, -0.100, 0.175, '#b91c1c', ['playing', 'calibrating']);
+
+// テストモード用ボタン
+createVRButton('test_reset', '↺ 記録クリア', -0.122, -0.098, 0.112, '#334155', ['testing']);
+createVRButton('refocus',    '◎ 入力復旧',    0.000, -0.098, 0.112, '#0f766e', ['testing']);
+createVRButton('stop',       '■ テスト終了',  0.122, -0.098, 0.112, '#b91c1c', ['testing']);
+
+function updateVRButtonVisibility() {
+  for (const b of vrButtons) {
+    b.mesh.visible = b.phases.includes(state.phase);
+  }
+}
 
 // ============================================================================
-// 7. パーティクル & 浮遊スコアテキスト演出
+// 7. パーティクル & テキスト演出
 // ============================================================================
 const fxGroup = new THREE.Group();
 keyboardRoot.add(fxGroup);
-
 const activeEffects = [];
 const particleGeo = new THREE.SphereGeometry(0.0028, 6, 6);
 const shockGeo = new THREE.RingGeometry(0.004, 0.009, 24);
 
 function spawnHitFX(localX, localZ, colorHex, textStr, textColor) {
-  // 衝撃波リング
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: colorHex, transparent: true, opacity: 0.95, side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending, depthWrite: false
-  });
-  const ring = new THREE.Mesh(shockGeo, ringMat);
+  const ring = new THREE.Mesh(
+    shockGeo,
+    new THREE.MeshBasicMaterial({
+      color: colorHex, transparent: true, opacity: 0.95, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    })
+  );
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(localX, 0.008, localZ);
   fxGroup.add(ring);
   activeEffects.push({ type: 'ring', mesh: ring, age: 0, life: 0.38 });
 
-  // パーティクル飛び散り
   for (let i = 0; i < 10; i++) {
-    const pMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
-    const p = new THREE.Mesh(particleGeo, pMat);
+    const p = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 }));
     p.position.set(localX, 0.012, localZ);
     const ang = (Math.PI * 2 * i) / 10 + Math.random() * 0.4;
     const spd = 0.07 + Math.random() * 0.11;
@@ -909,7 +847,6 @@ function spawnHitFX(localX, localZ, colorHex, textStr, textColor) {
     });
   }
 
-  // フローティングテキスト
   if (textStr) {
     const c = document.createElement('canvas');
     c.width = 256; c.height = 96;
@@ -959,7 +896,7 @@ function updateFX(dt) {
 }
 
 // ============================================================================
-// 8. ゲームステート & もぐらたたきロジック
+// 8. ゲームステート & テストモード管理
 // ============================================================================
 const MODES = [
   { id: 'alpha_numpad_all', label: 'A-Z + テンキー全部' },
@@ -975,32 +912,35 @@ const SOUNDS = [
   { id: 'arcade', label: 'アーケード音階' },
   { id: 'mute', label: 'ミュート' }
 ];
-const GUIDES = ['normal', 'bright', 'minimal'];
+const GUIDES = [
+  { id: 'off', label: '枠: OFF' },
+  { id: 'normal', label: '枠: 標準' },
+  { id: 'bright', label: '枠: くっきり' },
+  { id: 'minimal', label: '枠: 最小限' }
+];
 
 const state = {
-  phase: 'menu', // 'menu' | 'calibrating' | 'playing' | 'result'
+  phase: 'menu', // 'menu' | 'calibrating' | 'playing' | 'testing' | 'result'
   mode: 'alpha_numpad_all',
   duration: 60,
   guideLevel: 'normal',
 
-  score: 0,
-  combo: 0,
-  maxCombo: 0,
-  hits: 0,
-  misses: 0,
-  badHits: 0,
-  timeLeft: 60,
-  spawnTimer: 0,
-  activeMoles: new Map(), // code -> { kind: 'normal'|'gold'|'bad', age, life }
+  score: 0, combo: 0, maxCombo: 0,
+  hits: 0, misses: 0, badHits: 0,
+  timeLeft: 60, spawnTimer: 0,
+  activeMoles: new Map(),
 
-  lastKeyInfo: '待機中',
+  // テストモード & キー診断データ
+  testedKeys: new Set(),
+  rawEventCount: 0,
+  rawLogs: [], // 最新3件の診断文字列
+  lastKeyInfo: '受信 0 回',
   resultSummary: null,
   hudDirty: true,
   hudThrottle: 0,
 
-  // 3点キャリブレーション
-  calibStep: 0, // 0, 1, 2
-  calibPoints: [], // THREE.Vector3[]
+  calibStep: 0,
+  calibPoints: [],
   lastPinchState: [false, false]
 };
 
@@ -1033,26 +973,47 @@ function clearMoles() {
   state.activeMoles.clear();
 }
 
+function setPhase(nextPhase) {
+  state.phase = nextPhase;
+  if (nextPhase !== 'calibrating') {
+    for (const v of keyVisuals.values()) v.calibRing.visible = false;
+  }
+  updateVRButtonVisibility();
+  state.hudDirty = true;
+}
+
 function startGame() {
+  focusKeyTrap();
   clearMoles();
-  state.phase = 'playing';
-  state.score = 0;
-  state.combo = 0;
-  state.maxCombo = 0;
-  state.hits = 0;
-  state.misses = 0;
-  state.badHits = 0;
+  setPhase('playing');
+  state.score = 0; state.combo = 0; state.maxCombo = 0;
+  state.hits = 0; state.misses = 0; state.badHits = 0;
   state.timeLeft = state.duration;
   state.spawnTimer = 0.45;
   state.resultSummary = null;
-  state.hudDirty = true;
   sound.playSystem('start');
-  updateStatusText('プレイ中！光ったキーを押せ！ (金=+300 / 赤=NG / Escで中断)');
+  updateStatusText('プレイ中！光ったキーを押せ！ (中止は赤いボタンまたは Esc)');
+}
+
+function abortToMenu(reason = '中止しました') {
+  clearMoles();
+  setPhase('menu');
+  sound.playSystem('cancel');
+  updateStatusText(`${reason} (Spaceでスタート / テストモードで入力確認)`);
+}
+
+function startTestMode() {
+  focusKeyTrap();
+  clearMoles();
+  state.testedKeys.clear();
+  setPhase('testing');
+  sound.playSystem('calib');
+  updateStatusText('キーボードテストモード：好きなキーを押して反応を確認してください (終了は「■ 中止」または Esc)');
 }
 
 function finishGame() {
   clearMoles();
-  state.phase = 'result';
+  setPhase('result');
   const totalAttempts = state.hits + state.misses + state.badHits;
   const accuracy = totalAttempts > 0 ? Math.round((state.hits / totalAttempts) * 100) : 0;
   const { isNewRecord, topList } = saveScore(state.mode, state.duration, state.score, state.maxCombo, accuracy);
@@ -1070,10 +1031,9 @@ function spawnMole() {
   if (!pool.length) return;
   const code = pool[Math.floor(Math.random() * pool.length)];
 
-  const progress = 1 - (state.timeLeft / state.duration); // 0 -> 1
+  const progress = 1 - (state.timeLeft / state.duration);
   const isFever = state.timeLeft <= 10;
 
-  // 種類抽選
   const r = Math.random();
   let kind = 'normal';
   const goldChance = isFever ? 0.24 : 0.14;
@@ -1081,8 +1041,7 @@ function spawnMole() {
   if (r < goldChance) kind = 'gold';
   else if (r < goldChance + badChance) kind = 'bad';
 
-  // 出現時間 (後半になるほど速く消える)
-  let baseLife = 2.45 - progress * 1.15; // 2.45s -> 1.30s
+  let baseLife = 2.45 - progress * 1.15;
   if (kind === 'gold') baseLife *= 0.78;
   if (kind === 'bad') baseLife *= 0.95;
 
@@ -1097,15 +1056,9 @@ function spawnMole() {
     v.beamMat.color.setHex(col);
     v.ringMat.color.setHex(col);
 
-    if (kind === 'gold') {
-      v.icon.visible = true;
-      v.iconMat.map = TEX_GOLD_STAR;
-    } else if (kind === 'bad') {
-      v.icon.visible = true;
-      v.iconMat.map = TEX_BAD_X;
-    } else {
-      v.icon.visible = false;
-    }
+    if (kind === 'gold') { v.icon.visible = true; v.iconMat.map = TEX_GOLD_STAR; }
+    else if (kind === 'bad') { v.icon.visible = true; v.iconMat.map = TEX_BAD_X; }
+    else { v.icon.visible = false; }
   }
 }
 
@@ -1122,7 +1075,6 @@ function updateGame(dt) {
   const progress = 1 - (state.timeLeft / state.duration);
   const isFever = state.timeLeft <= 10;
 
-  // 同時出現数の上限とスポーン間隔 (後半は2〜3個同時に光ってスピードアップ)
   const maxConcurrent = isFever ? 4 : progress > 0.65 ? 3 : progress > 0.28 ? 2 : 1;
   const spawnInterval = isFever ? 0.32 : Math.max(0.38, 1.05 - progress * 0.62);
 
@@ -1131,17 +1083,14 @@ function updateGame(dt) {
     spawnMole();
     state.spawnTimer = spawnInterval * (0.8 + Math.random() * 0.4);
   }
-  // 盤面が空ならすぐ次を出す
   if (state.activeMoles.size === 0 && state.spawnTimer > 0.18) {
     state.spawnTimer = 0.18;
   }
 
-  // アクティブもぐらのアニメーション＆時間切れ処理
   for (const [code, m] of state.activeMoles.entries()) {
     m.age += dt;
     const v = keyVisuals.get(code);
     if (m.age >= m.life) {
-      // 時間切れ消滅
       if (v) v.moleGroup.visible = false;
       state.activeMoles.delete(code);
       if (m.kind === 'normal') {
@@ -1154,18 +1103,12 @@ function updateGame(dt) {
     }
     if (v) {
       const remainRatio = 1 - m.age / m.life;
-      // 出現時のポップアップ
       const pop = Math.min(1, m.age / 0.12);
       const scaleY = pop * (0.35 + 0.65 * remainRatio);
       v.moleBody.scale.set(1, scaleY, 1);
       v.moleBody.position.y = 0.011 * scaleY;
-
-      // 消える直前の点滅
-      const blink = remainRatio < 0.28 ? (Math.sin(m.age * 45) > 0 ? 1.8 : 0.4) : 1.3;
-      v.moleBodyMat.emissiveIntensity = blink;
+      v.moleBodyMat.emissiveIntensity = remainRatio < 0.28 ? (Math.sin(m.age * 45) > 0 ? 1.8 : 0.4) : 1.3;
       v.ring.scale.setScalar(0.55 + 0.55 * remainRatio);
-
-      // 頭上アイコンの浮遊・ビルボード
       if (v.icon.visible) {
         v.icon.position.y = 0.032 + Math.sin(m.age * 8) * 0.004;
         v.icon.lookAt(camera.position);
@@ -1175,7 +1118,7 @@ function updateGame(dt) {
 }
 
 // ============================================================================
-// 9. 3点タッチ キャリブレーション (素手ハンドトラッキング)
+// 9. 3点タッチ位置合わせ (完了後に自動で青い枠をOFFにする)
 // ============================================================================
 let hand0 = null, hand1 = null;
 const fingerCursor = new THREE.Mesh(
@@ -1184,32 +1127,22 @@ const fingerCursor = new THREE.Mesh(
 );
 fingerCursor.visible = false;
 scene.add(fingerCursor);
-
 let activeFingerWorldPos = null;
 
 function startCalibration() {
   clearMoles();
-  state.phase = 'calibrating';
   state.calibStep = 0;
   state.calibPoints = [];
+  setPhase('calibrating');
   updateCalibVisuals();
-  state.hudDirty = true;
   sound.playSystem('calib');
-  updateStatusText(`位置合わせ (1/3): ${CALIB_KEYS[0].name} に人差し指先を当てて Space (またはピンチ)`);
-}
-
-function cancelCalibration() {
-  state.phase = 'menu';
-  for (const v of keyVisuals.values()) v.calibRing.visible = false;
-  state.hudDirty = true;
-  updateStatusText('位置合わせをキャンセルしました');
+  updateStatusText(`位置合わせ (1/3): ${CALIB_KEYS[0].name} に人差し指先を当ててピンチ (またはSpace)`);
 }
 
 function updateCalibVisuals() {
   for (const v of keyVisuals.values()) v.calibRing.visible = false;
   if (state.phase === 'calibrating' && state.calibStep < 3) {
-    const targetCode = CALIB_KEYS[state.calibStep].code;
-    const v = keyVisuals.get(targetCode);
+    const v = keyVisuals.get(CALIB_KEYS[state.calibStep].code);
     if (v) v.calibRing.visible = true;
   }
 }
@@ -1223,53 +1156,46 @@ function recordCalibrationPoint(worldPos) {
   if (state.calibStep < 3) {
     updateCalibVisuals();
     state.hudDirty = true;
-    updateStatusText(`位置合わせ (${state.calibStep + 1}/3): ${CALIB_KEYS[state.calibStep].name} に人差し指先を当てて Space (またはピンチ)`);
+    updateStatusText(`位置合わせ (${state.calibStep + 1}/3): ${CALIB_KEYS[state.calibStep].name} に人差し指先を当ててピンチ`);
   } else {
     applyThreePointCalibration(state.calibPoints[0], state.calibPoints[1], state.calibPoints[2]);
-    for (const v of keyVisuals.values()) v.calibRing.visible = false;
-    state.phase = 'menu';
-    state.hudDirty = true;
+    // 位置合わせ完了後、自動で青い枠を非表示にする（ボタンやGキーでいつでも再表示可）
+    state.guideLevel = 'off';
+    syncUI();
+    setPhase('menu');
+    focusKeyTrap();
     sound.playSystem('start');
-    updateStatusText('位置合わせ完了！ズレがあれば矢印キーで微調整できます / Spaceでスタート');
+    updateStatusText('位置合わせ完了＆青い枠をOFFにしました！「▶ スタート」または Space で開始');
   }
 }
 
 function applyThreePointCalibration(W1, W2, W3) {
-  const P1 = KEY_MAP.get(CALIB_KEYS[0].code); // Esc
-  const P2 = KEY_MAP.get(CALIB_KEYS[1].code); // Calc
-  const P3 = KEY_MAP.get(CALIB_KEYS[2].code); // ControlLeft
+  const P1 = KEY_MAP.get(CALIB_KEYS[0].code);
+  const P2 = KEY_MAP.get(CALIB_KEYS[1].code);
+  const P3 = KEY_MAP.get(CALIB_KEYS[2].code);
 
   const localDx12 = P2.x - P1.x;
   const localDx13 = P3.x - P1.x;
   const localDz13 = P3.z - P1.z;
 
-  // X軸 (左→右)
   const vX = new THREE.Vector3().subVectors(W2, W1);
-  const lenX = vX.length();
-  if (lenX < 0.05) return; // 異常値ガード
+  if (vX.length() < 0.05) return;
   const axisX = vX.clone().normalize();
-  const scaleX = THREE.MathUtils.clamp(lenX / localDx12, 0.55, 1.75);
+  const scaleX = THREE.MathUtils.clamp(vX.length() / localDx12, 0.55, 1.75);
 
-  // Z軸 (奥→手前, P3のわずかなXオフセットを差し引いて直交化)
   const W3adj = W3.clone().addScaledVector(axisX, -(localDx13 * scaleX));
   const vZRaw = new THREE.Vector3().subVectors(W3adj, W1);
   const vZOrtho = vZRaw.clone().addScaledVector(axisX, -vZRaw.dot(axisX));
-  const lenZ = vZOrtho.length();
-  if (lenZ < 0.02) return;
+  if (vZOrtho.length() < 0.02) return;
   const axisZ = vZOrtho.clone().normalize();
-  const scaleZ = THREE.MathUtils.clamp(lenZ / localDz13, 0.55, 1.75);
+  const scaleZ = THREE.MathUtils.clamp(vZOrtho.length() / localDz13, 0.55, 1.75);
 
-  // Y軸 (上向き法線: Z × X)
   const axisY = new THREE.Vector3().crossVectors(axisZ, axisX).normalize();
-  // 厳密な正規直交基底を再構成
   const cleanZ = new THREE.Vector3().crossVectors(axisX, axisY).normalize();
 
-  const rotMat = new THREE.Matrix4().makeBasis(axisX, axisY, cleanZ);
-  keyboardRoot.quaternion.setFromRotationMatrix(rotMat);
+  keyboardRoot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(axisX, axisY, cleanZ));
   keyboardRoot.scale.set(scaleX, (scaleX + scaleZ) * 0.5, scaleZ);
 
-  // 原点算出: W1 = Origin + axisX*(P1.x*scaleX) + cleanZ*(P1.z*scaleZ)
-  // 指の厚み分だけほんの少し(-4mm)下げてキートップ表面に合わせる
   const origin = W1.clone()
     .addScaledVector(axisX, -(P1.x * scaleX))
     .addScaledVector(cleanZ, -(P1.z * scaleZ))
@@ -1278,20 +1204,16 @@ function applyThreePointCalibration(W1, W2, W3) {
 }
 
 // ============================================================================
-// 10. ハンドトラッキング更新 (3点タッチ & HUDボタン指タップ)
+// 10. ハンドトラッキング (3点タッチ & 3Dボタン指タップ)
 // ============================================================================
 const tmpTip0 = new THREE.Vector3();
-const tmpTip1 = new THREE.Vector3();
 const tmpThumb = new THREE.Vector3();
 const tmpLocalBtn = new THREE.Vector3();
 
-function setupHands() {
-  hand0 = renderer.xr.getHand(0);
-  hand1 = renderer.xr.getHand(1);
-  scene.add(hand0);
-  scene.add(hand1);
-}
-setupHands();
+hand0 = renderer.xr.getHand(0);
+hand1 = renderer.xr.getHand(1);
+scene.add(hand0);
+scene.add(hand1);
 
 function getFingerTip(hand, outVec) {
   if (!hand || !hand.joints) return false;
@@ -1320,7 +1242,6 @@ function updateHands(dt) {
 
   const hands = [hand0, hand1];
   const tips = [];
-
   for (let i = 0; i < 2; i++) {
     const p = new THREE.Vector3();
     const ok = getFingerTip(hands[i], p);
@@ -1330,17 +1251,35 @@ function updateHands(dt) {
     tips.push({ ok, pos: p, pinching, justPinched });
   }
 
-  // キャリブレーション中のカーソル表示 & ピンチ確定
+  // どのフェーズでも表示中の3Dボタンは指タップで押せる（「■ 中止」含む）
+  let tappedButton = false;
+  for (const btn of vrButtons) {
+    if (btn.cooldown > 0) btn.cooldown -= dt;
+    if (!btn.mesh.visible) continue;
+    for (const t of tips) {
+      if (!t.ok || btn.cooldown > 0) continue;
+      tmpLocalBtn.copy(t.pos);
+      btn.mesh.worldToLocal(tmpLocalBtn);
+      if (Math.abs(tmpLocalBtn.x) < btn.w * 0.56 &&
+          Math.abs(tmpLocalBtn.y) < btn.h * 0.68 &&
+          Math.abs(tmpLocalBtn.z) < 0.028) {
+        btn.cooldown = 0.75;
+        tappedButton = true;
+        triggerVRButton(btn.id);
+        break;
+      }
+    }
+  }
+  if (tappedButton) return;
+
+  // キャリブレーション中のカーソル＆ピンチ確定
   if (state.phase === 'calibrating') {
-    // どちらかの手がピンチしたら、もう片方の手(見えていれば)を基準点にする。片手のみならその手を使う
     const active = tips.filter(t => t.ok);
     if (active.length > 0) {
-      // ピンチしていない方の手を優先してカーソル表示
       const pointerHand = active.find(t => !t.pinching) || active[0];
       activeFingerWorldPos = pointerHand.pos.clone();
       fingerCursor.position.copy(activeFingerWorldPos);
       fingerCursor.visible = true;
-
       if (tips[0].justPinched || tips[1].justPinched) {
         recordCalibrationPoint(activeFingerWorldPos);
       }
@@ -1348,115 +1287,209 @@ function updateHands(dt) {
       fingerCursor.visible = false;
       activeFingerWorldPos = null;
     }
-    return;
   } else {
     fingerCursor.visible = false;
-  }
-
-  // 待機中・リザルト中の3D HUDボタン指タップ判定
-  for (const btn of vrButtons) {
-    if (btn.cooldown > 0) btn.cooldown -= dt;
-    if (state.phase === 'playing') continue;
-    for (const t of tips) {
-      if (!t.ok || btn.cooldown > 0) continue;
-      tmpLocalBtn.copy(t.pos);
-      btn.mesh.worldToLocal(tmpLocalBtn);
-      if (Math.abs(tmpLocalBtn.x) < btn.w * 0.55 &&
-          Math.abs(tmpLocalBtn.y) < btn.h * 0.65 &&
-          Math.abs(tmpLocalBtn.z) < 0.025) {
-        btn.cooldown = 0.7;
-        triggerVRButton(btn.id);
-      }
-    }
   }
 }
 
 function triggerVRButton(id) {
-  sound.playSystem('calib');
+  focusKeyTrap();
   if (id === 'start') startGame();
+  else if (id === 'stop') abortToMenu('中止しました');
+  else if (id === 'test') startTestMode();
+  else if (id === 'test_reset') {
+    state.testedKeys.clear();
+    state.rawLogs = [];
+    state.hudDirty = true;
+    sound.playSystem('calib');
+  }
+  else if (id === 'refocus') {
+    focusKeyTrap(true);
+    state.hudDirty = true;
+    sound.playSystem('calib');
+  }
   else if (id === 'calib') startCalibration();
+  else if (id === 'guide') cycleGuide();
   else if (id === 'sound') cycleSound();
+  else if (id === 'exit' && currentSession) currentSession.end();
 }
 
 // ============================================================================
-// 11. Bluetoothキーボード入力判定 (押した／押してない・押しっぱなし防止)
+// 11. Bluetoothキーボード入力捕捉（Android / Quest 多段フォールバック対応）
 // ============================================================================
+const keyTrap = document.getElementById('key-trap');
 const pressedKeys = new Set();
+let lastKeydownTs = 0;
 
-function resolveKeyCode(e) {
+function focusKeyTrap(force = false) {
+  const activeTag = document.activeElement ? document.activeElement.tagName : '';
+  if (!force && activeTag === 'SELECT') return;
+  try {
+    keyTrap.focus({ preventScroll: true });
+    window.focus();
+  } catch {}
+}
+
+function normalizeFullwidthChar(ch) {
+  if (!ch || ch.length !== 1) return ch;
+  const code = ch.charCodeAt(0);
+  if (code >= 0xFF01 && code <= 0xFF5E) return String.fromCharCode(code - 0xFEE0);
+  if (code === 0x3000) return ' ';
+  return ch;
+}
+
+function resolveKeyCodeFromEvent(e) {
+  // 1) 標準の物理キーコード (最優先)
   if (e.code && KEY_MAP.has(e.code)) return e.code;
-  // Android Bluetoothの一部でcodeが空になる場合のフォールバック
-  const k = e.key;
-  if (k && k.length === 1 && /^[a-zA-Z]$/.test(k)) return 'Key' + k.toUpperCase();
+
+  const kc = e.keyCode || e.which || 0;
+  const loc = e.location || 0;
+  const rawKey = normalizeFullwidthChar(e.key || '');
+
+  // 2) keyCode フォールバック (Android/Questでe.codeが空のときに有効)
+  if (kc >= 65 && kc <= 90) return 'Key' + String.fromCharCode(kc);
+  if (kc >= 96 && kc <= 105) return 'Numpad' + (kc - 96);
+  if (kc === 106) return 'NumpadMultiply';
+  if (kc === 107) return 'NumpadAdd';
+  if (kc === 109) return 'NumpadSubtract';
+  if (kc === 110) return 'NumpadDecimal';
+  if (kc === 111) return 'NumpadDivide';
+  if (kc === 13) return loc === 3 ? 'NumpadEnter' : 'Enter';
+  if (kc === 32) return 'Space';
+  if (kc === 27) return 'Escape';
+  if (kc === 37 && loc !== 3) return 'ArrowLeft';
+  if (kc === 38 && loc !== 3) return 'ArrowUp';
+  if (kc === 39 && loc !== 3) return 'ArrowRight';
+  if (kc === 40 && loc !== 3) return 'ArrowDown';
+
+  // 3) Numpad location === 3 (NumLock ON / OFF 両対応)
+  if (loc === 3) {
+    if (/^[0-9]$/.test(rawKey)) return 'Numpad' + rawKey;
+    const numMap = {
+      '/': 'NumpadDivide', '*': 'NumpadMultiply', '-': 'NumpadSubtract',
+      '+': 'NumpadAdd', '.': 'NumpadDecimal', 'Enter': 'NumpadEnter',
+      'Insert': 'Numpad0', 'End': 'Numpad1', 'ArrowDown': 'Numpad2', 'PageDown': 'Numpad3',
+      'ArrowLeft': 'Numpad4', 'Clear': 'Numpad5', 'Unidentified': 'Numpad5',
+      'ArrowRight': 'Numpad6', 'Home': 'Numpad7', 'ArrowUp': 'Numpad8', 'PageUp': 'Numpad9',
+      'Delete': 'NumpadDecimal'
+    };
+    if (numMap[rawKey]) return numMap[rawKey];
+  }
+
+  // 4) e.key からの汎用推定
+  if (rawKey.length === 1 && /^[a-zA-Z]$/.test(rawKey)) return 'Key' + rawKey.toUpperCase();
+  if (rawKey.length === 1 && /^[0-9]$/.test(rawKey)) return 'Digit' + rawKey;
+  if (rawKey === ' ') return 'Space';
+  if (rawKey === 'Escape') return 'Escape';
+  if (rawKey === 'Enter') return 'Enter';
+  if (rawKey === '+') return 'NumpadAdd';
+  if (rawKey === '*') return 'NumpadMultiply';
+  if (rawKey === '/') return 'NumpadDivide';
+  if (rawKey === '-') return 'Minus';
+  if (rawKey === '.') return 'Period';
+
+  if (kc >= 48 && kc <= 57) return 'Digit' + (kc - 48);
   return e.code || '';
 }
 
-window.addEventListener('keydown', (e) => {
-  // ブラウザのスクロールやショートカット暴発を防止
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code) ||
-      e.code.startsWith('F') || e.code.startsWith('Numpad')) {
-    e.preventDefault();
+function resolveKeyCodeFromChar(ch) {
+  const c = normalizeFullwidthChar(ch);
+  if (/^[a-zA-Z]$/.test(c)) return 'Key' + c.toUpperCase();
+  if (/^[0-9]$/.test(c)) return 'Numpad' + c;
+  if (c === ' ') return 'Space';
+  if (c === '+') return 'NumpadAdd';
+  if (c === '-') return 'NumpadSubtract';
+  if (c === '*') return 'NumpadMultiply';
+  if (c === '/') return 'NumpadDivide';
+  if (c === '.') return 'NumpadDecimal';
+  return '';
+}
+
+// プレイ中のテンキー互換補正 (OS都合でテンキー数字がDigit*として届いた場合にもヒットさせる)
+function matchActiveMoleCode(code) {
+  if (state.activeMoles.has(code)) return code;
+  if (code.startsWith('Digit')) {
+    const np = 'Numpad' + code.slice(5);
+    if (state.activeMoles.has(np)) return np;
   }
+  const opAlias = {
+    'Slash': 'NumpadDivide', 'Minus': 'NumpadSubtract',
+    'Period': 'NumpadDecimal', 'Enter': 'NumpadEnter'
+  };
+  if (opAlias[code] && state.activeMoles.has(opAlias[code])) return opAlias[code];
+  return null;
+}
 
-  // 押しっぱなし連打(key repeat)を完全無視
-  if (e.repeat) return;
+function logRawInput(evType, rawCode, rawKey, rawKeyCode, loc, resolved) {
+  state.rawEventCount++;
+  const entry = `[#${state.rawEventCount} ${evType}] c:${rawCode || '-'} k:${rawKey || '-'} kc:${rawKeyCode} loc:${loc} → ${resolved || '未対応'}`;
+  state.rawLogs.unshift(entry);
+  if (state.rawLogs.length > 3) state.rawLogs.pop();
+  state.lastKeyInfo = `${resolved || rawKey || '不明'} (受信 ${state.rawEventCount} 回)`;
+  document.getElementById('last-key-pill').textContent = `入力検知: ${state.lastKeyInfo}`;
+  state.hudDirty = true;
+}
 
-  const code = resolveKeyCode(e);
-  if (pressedKeys.has(code)) return;
-  pressedKeys.add(code);
-
+function processLogicalKeyDown(code, originalEvent = null) {
   const vis = keyVisuals.get(code);
   if (vis) vis.pressed = true;
 
-  state.lastKeyInfo = `${code}${e.key ? ' (' + e.key + ')' : ''}`;
-  document.getElementById('last-key-pill').textContent = `入力検知: ${state.lastKeyInfo}`;
+  // --- テストモード ---
+  if (state.phase === 'testing') {
+    if (code === 'Escape') {
+      abortToMenu('テストモードを終了しました');
+      return;
+    }
+    sound.playKey(isTargetCode(code) ? 'hit' : 'normal', state.testedKeys.size);
+    if (vis) {
+      state.testedKeys.add(code);
+      vis.flashTimer = 0.45;
+      vis.flashColor = 0x22c55e;
+      spawnHitFX(vis.def.x, vis.def.z, 0x22c55e, vis.def.label, '#86efac');
+    }
+    state.hudDirty = true;
+    return;
+  }
 
-  // --- キャリブレーション中のキー操作 ---
+  // --- キャリブレーション中 ---
   if (state.phase === 'calibrating') {
     if (code === 'Escape') {
-      cancelCalibration();
+      abortToMenu('位置合わせを中止しました');
     } else if (code === 'Space' || code === 'Enter' || code === 'NumpadEnter') {
-      if (activeFingerWorldPos) {
-        recordCalibrationPoint(activeFingerWorldPos);
-      } else {
-        updateStatusText('人差し指先がカメラに映っていません。手を前にかざしてください。');
-      }
+      if (activeFingerWorldPos) recordCalibrationPoint(activeFingerWorldPos);
+      else updateStatusText('人差し指先がカメラに映っていません。手を前にかざしてください。');
     }
     return;
   }
 
-  // --- プレイ中のキー判定 ---
+  // --- プレイ中 ---
   if (state.phase === 'playing') {
     if (code === 'Escape') {
-      clearMoles();
-      state.phase = 'menu';
-      state.hudDirty = true;
-      updateStatusText('中断しました (Spaceでスタート)');
+      abortToMenu('ゲームを中止しました');
       return;
     }
 
-    const mole = state.activeMoles.get(code);
+    const matchedCode = matchActiveMoleCode(code);
+    const mole = matchedCode ? state.activeMoles.get(matchedCode) : null;
+    const hitVis = matchedCode ? keyVisuals.get(matchedCode) : vis;
+
     if (mole) {
-      // もぐら命中！
-      state.activeMoles.delete(code);
-      if (vis) vis.moleGroup.visible = false;
+      state.activeMoles.delete(matchedCode);
+      if (hitVis) hitVis.moleGroup.visible = false;
 
       if (mole.kind === 'bad') {
-        // お邪魔キーを叩いてしまった！
         state.badHits++;
         state.combo = 0;
         state.score = Math.max(0, state.score - 150);
         sound.playKey('bad');
-        if (vis) {
-          vis.flashTimer = 0.35; vis.flashColor = 0xff2a4b;
-          spawnHitFX(vis.def.x, vis.def.z, 0xff2a4b, '-150 MISS!', '#ff5c77');
+        if (hitVis) {
+          hitVis.flashTimer = 0.35; hitVis.flashColor = 0xff2a4b;
+          spawnHitFX(hitVis.def.x, hitVis.def.z, 0xff2a4b, '-150 MISS!', '#ff5c77');
         }
       } else {
-        // 正解ヒット！(通常 or ゴールド)
         state.hits++;
         state.combo++;
         if (state.combo > state.maxCombo) state.maxCombo = state.combo;
-
         const basePts = mole.kind === 'gold' ? 300 : 100;
         const comboMul = 1 + Math.min(Math.floor(state.combo / 5) * 0.25, 2.0);
         const feverMul = state.timeLeft <= 10 ? 1.5 : 1.0;
@@ -1464,16 +1497,15 @@ window.addEventListener('keydown', (e) => {
         state.score += gained;
 
         sound.playKey(mole.kind === 'gold' ? 'gold' : 'hit', state.combo);
-        if (vis) {
+        if (hitVis) {
           const col = mole.kind === 'gold' ? 0xffd700 : 0x38bdf8;
-          vis.flashTimer = 0.28; vis.flashColor = col;
+          hitVis.flashTimer = 0.28; hitVis.flashColor = col;
           const txt = mole.kind === 'gold' ? `GOLD +${gained}!` : `+${gained}`;
-          spawnHitFX(vis.def.x, vis.def.z, col, txt, mole.kind === 'gold' ? '#ffe066' : '#7dd3fc');
+          spawnHitFX(hitVis.def.x, hitVis.def.z, col, txt, mole.kind === 'gold' ? '#ffe066' : '#7dd3fc');
         }
       }
       state.hudDirty = true;
     } else if (isTargetCode(code)) {
-      // 光っていない対象キーを空振り (連打防止ペナルティ)
       state.misses++;
       state.combo = 0;
       state.score = Math.max(0, state.score - 20);
@@ -1484,19 +1516,16 @@ window.addEventListener('keydown', (e) => {
       }
       state.hudDirty = true;
     } else {
-      // 対象外キーは音だけ鳴らして無視
       sound.playKey('normal', 0);
     }
     return;
   }
 
-  // --- メニュー / リザルト待機中の操作 ---
-  if (handleFineTune(e)) return;
+  // --- メニュー / リザルト待機中 ---
+  if (originalEvent && handleFineTune(originalEvent)) return;
 
-  if (code === 'Space') {
-    startGame();
-    return;
-  }
+  if (code === 'Space') { startGame(); return; }
+  if (code === 'F6') { startTestMode(); return; }
   if (code === 'KeyC' || code === 'F1') {
     if (renderer.xr.isPresenting) startCalibration();
     else updateStatusText('3点位置合わせは「MR (パススルー) で開始」後に使えます');
@@ -1507,61 +1536,86 @@ window.addEventListener('keydown', (e) => {
   if (code === 'KeyM' || code === 'F4') { cycleMode(); return; }
   if (code === 'KeyG' || code === 'F5') { cycleGuide(); return; }
 
-  // 待機中はどのキーを押しても打鍵音＋光るテスト動作！
   sound.playKey('normal', 0);
   if (vis) {
     vis.flashTimer = 0.25;
     vis.flashColor = isTargetCode(code) ? 0x38bdf8 : 0x94a3b8;
   }
-  state.hudDirty = true;
-});
+}
+
+window.addEventListener('keydown', (e) => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code) ||
+      (e.code && (e.code.startsWith('F') || e.code.startsWith('Numpad')))) {
+    e.preventDefault();
+  }
+  if (e.repeat) return;
+
+  const code = resolveKeyCodeFromEvent(e);
+  logRawInput('kd', e.code, e.key, e.keyCode || e.which || 0, e.location || 0, code);
+
+  if (!code) return;
+  if (pressedKeys.has(code)) return;
+  pressedKeys.add(code);
+  lastKeydownTs = performance.now();
+
+  processLogicalKeyDown(code, e);
+}, { capture: true });
 
 window.addEventListener('keyup', (e) => {
-  const code = resolveKeyCode(e);
+  const code = resolveKeyCodeFromEvent(e);
   pressedKeys.delete(code);
   const vis = keyVisuals.get(code);
   if (vis) vis.pressed = false;
+}, { capture: true });
+
+// Android/Quest IME・入力イベント経由のフォールバック (keydownがProcess/229になる場合対策)
+keyTrap.addEventListener('input', () => {
+  const val = keyTrap.value;
+  keyTrap.value = '';
+  if (!val) return;
+  if (performance.now() - lastKeydownTs < 45) return; // keydownで処理済みなら重複無視
+
+  const ch = val.slice(-1);
+  const code = resolveKeyCodeFromChar(ch);
+  logRawInput('in', '', ch, ch.charCodeAt(0), 0, code);
+  if (!code) return;
+  processLogicalKeyDown(code, null);
+  setTimeout(() => {
+    const v = keyVisuals.get(code);
+    if (v) v.pressed = false;
+    pressedKeys.delete(code);
+  }, 110);
 });
 
 window.addEventListener('blur', () => {
   pressedKeys.clear();
   for (const v of keyVisuals.values()) v.pressed = false;
+  state.hudDirty = true;
 });
 
-// 位置・高さ・角度・サイズ微調整 (待機中のみ)
 function handleFineTune(e) {
-  const stepPos = 0.002; // 2mm
+  const stepPos = 0.002;
   const stepRot = THREE.MathUtils.degToRad(0.5);
   const stepScale = 0.006;
 
   if (e.code === 'ArrowLeft') {
-    if (e.shiftKey) keyboardRoot.rotateY(stepRot);
-    else keyboardRoot.translateX(-stepPos);
+    if (e.shiftKey) keyboardRoot.rotateY(stepRot); else keyboardRoot.translateX(-stepPos);
     return true;
   }
   if (e.code === 'ArrowRight') {
-    if (e.shiftKey) keyboardRoot.rotateY(-stepRot);
-    else keyboardRoot.translateX(stepPos);
+    if (e.shiftKey) keyboardRoot.rotateY(-stepRot); else keyboardRoot.translateX(stepPos);
     return true;
   }
   if (e.code === 'ArrowUp') {
-    if (e.shiftKey) keyboardRoot.translateY(stepPos);
-    else keyboardRoot.translateZ(-stepPos);
+    if (e.shiftKey) keyboardRoot.translateY(stepPos); else keyboardRoot.translateZ(-stepPos);
     return true;
   }
   if (e.code === 'ArrowDown') {
-    if (e.shiftKey) keyboardRoot.translateY(-stepPos);
-    else keyboardRoot.translateZ(stepPos);
+    if (e.shiftKey) keyboardRoot.translateY(-stepPos); else keyboardRoot.translateZ(stepPos);
     return true;
   }
-  if (e.code === 'BracketLeft') { // @ / [
-    keyboardRoot.scale.multiplyScalar(1 - stepScale);
-    return true;
-  }
-  if (e.code === 'BracketRight') { // [ / ]
-    keyboardRoot.scale.multiplyScalar(1 + stepScale);
-    return true;
-  }
+  if (e.code === 'BracketLeft') { keyboardRoot.scale.multiplyScalar(1 - stepScale); return true; }
+  if (e.code === 'BracketRight') { keyboardRoot.scale.multiplyScalar(1 + stepScale); return true; }
   return false;
 }
 
@@ -1578,54 +1632,56 @@ function syncUI() {
   selTime.value = String(state.duration);
   selSound.value = sound.profile;
   selGuide.value = state.guideLevel;
+  const gObj = GUIDES.find(g => g.id === state.guideLevel);
+  btnVRGuide.draw(gObj ? gObj.label : '枠: OFF', state.guideLevel === 'off' ? '#1e293b' : '#0284c7');
   state.hudDirty = true;
 }
 
 function cycleSound() {
   const idx = SOUNDS.findIndex(s => s.id === sound.profile);
   sound.profile = SOUNDS[(idx + 1) % SOUNDS.length].id;
-  syncUI();
-  sound.playKey('normal', 3);
+  syncUI(); sound.playKey('normal', 3);
 }
 function cycleTime() {
   const idx = TIMES.indexOf(state.duration);
   state.duration = TIMES[(idx + 1) % TIMES.length];
   state.timeLeft = state.duration;
-  syncUI();
-  sound.playSystem('calib');
+  syncUI(); sound.playSystem('calib');
 }
 function cycleMode() {
   const idx = MODES.findIndex(m => m.id === state.mode);
   state.mode = MODES[(idx + 1) % MODES.length].id;
-  syncUI();
-  sound.playSystem('calib');
+  syncUI(); sound.playSystem('calib');
 }
 function cycleGuide() {
-  const idx = GUIDES.indexOf(state.guideLevel);
-  state.guideLevel = GUIDES[(idx + 1) % GUIDES.length];
-  syncUI();
+  const idx = GUIDES.findIndex(g => g.id === state.guideLevel);
+  state.guideLevel = GUIDES[(idx + 1) % GUIDES.length].id;
+  syncUI(); sound.playSystem('calib');
 }
 function updateStatusText(msg) {
   document.getElementById('status-text').textContent = msg;
 }
 
-selMode.addEventListener('change', () => { state.mode = selMode.value; state.hudDirty = true; selMode.blur(); });
-selTime.addEventListener('change', () => { state.duration = Number(selTime.value); state.timeLeft = state.duration; state.hudDirty = true; selTime.blur(); });
-selSound.addEventListener('change', () => { sound.profile = selSound.value; sound.playKey('normal', 2); state.hudDirty = true; selSound.blur(); });
-selGuide.addEventListener('change', () => { state.guideLevel = selGuide.value; state.hudDirty = true; selGuide.blur(); });
+selMode.addEventListener('change', () => { state.mode = selMode.value; state.hudDirty = true; selMode.blur(); focusKeyTrap(); });
+selTime.addEventListener('change', () => { state.duration = Number(selTime.value); state.timeLeft = state.duration; state.hudDirty = true; selTime.blur(); focusKeyTrap(); });
+selSound.addEventListener('change', () => { sound.profile = selSound.value; sound.playKey('normal', 2); state.hudDirty = true; selSound.blur(); focusKeyTrap(); });
+selGuide.addEventListener('change', () => { state.guideLevel = selGuide.value; syncUI(); selGuide.blur(); focusKeyTrap(); });
+
 document.getElementById('btn-start').addEventListener('click', (e) => { e.target.blur(); startGame(); });
+document.getElementById('btn-stop').addEventListener('click', (e) => { e.target.blur(); abortToMenu('中止しました'); });
+document.getElementById('btn-test').addEventListener('click', (e) => { e.target.blur(); startTestMode(); });
 
 // ============================================================================
-// 13. 3D HUD 描画 (CanvasTexture)
+// 13. 3D HUD 描画
 // ============================================================================
 function renderHUD() {
   const ctx = hudCtx;
   const W = hudCanvas.width, H = hudCanvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // 背景パネル
-  ctx.fillStyle = 'rgba(10, 16, 28, 0.84)';
-  ctx.strokeStyle = state.phase === 'playing' && state.timeLeft <= 10 ? '#facc15' : '#38bdf8';
+  ctx.fillStyle = 'rgba(10, 16, 28, 0.86)';
+  ctx.strokeStyle = state.phase === 'testing' ? '#818cf8'
+                  : (state.phase === 'playing' && state.timeLeft <= 10) ? '#facc15' : '#38bdf8';
   ctx.lineWidth = 6;
   ctx.beginPath();
   ctx.roundRect(10, 10, W - 20, H - 20, 28);
@@ -1633,45 +1689,72 @@ function renderHUD() {
 
   const modeObj = MODES.find(m => m.id === state.mode);
   const soundObj = SOUNDS.find(s => s.id === sound.profile);
+  const guideObj = GUIDES.find(g => g.id === state.guideLevel);
   const best = getBestScore(state.mode, state.duration);
 
   if (state.phase === 'calibrating') {
-    ctx.fillStyle = '#4ade80';
-    ctx.font = 'bold 46px sans-serif';
+    ctx.fillStyle = '#4ade80'; ctx.font = 'bold 46px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(`3点タッチ位置合わせ (${state.calibStep + 1} / 3)`, W / 2, 86);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 58px sans-serif';
+    ctx.fillText(CALIB_KEYS[state.calibStep].name, W / 2, 178);
+    ctx.fillStyle = '#cbd5e1'; ctx.font = '31px sans-serif';
+    ctx.fillText('実物キー中央に「人差し指先」を乗せて', W / 2, 256);
+    ctx.fillStyle = '#7dd3fc'; ctx.font = 'bold 33px sans-serif';
+    ctx.fillText('もう片方の手で [ピンチ] または [Space] で確定', W / 2, 314);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '25px sans-serif';
+    ctx.fillText('完了すると青い枠が自動で消えます (中止は下の赤いボタン)', W / 2, 372);
+  }
+  else if (state.phase === 'testing') {
+    const eligible = getEligibleCodes();
+    const testedTargetCount = eligible.filter(c => state.testedKeys.has(c)).length;
+
     ctx.textAlign = 'center';
-    ctx.fillText(`3点タッチ位置合わせ (${state.calibStep + 1} / 3)`, W / 2, 92);
+    ctx.fillStyle = '#a5b4fc'; ctx.font = 'bold 42px sans-serif';
+    ctx.fillText('⌨ キーボード入力テストモード', W / 2, 68);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 58px sans-serif';
-    ctx.fillText(CALIB_KEYS[state.calibStep].name, W / 2, 185);
+    ctx.fillStyle = '#4ade80'; ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(`対象キー確認済: ${testedTargetCount} / ${eligible.length}   |   総受信数: ${state.rawEventCount} 回`, W / 2, 128);
 
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '32px sans-serif';
-    ctx.fillText('実物キーの中央に「人差し指先」を乗せて', W / 2, 265);
-    ctx.fillStyle = '#7dd3fc';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText('もう片方の手で [Space] または [ピンチ] で確定', W / 2, 322);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '26px sans-serif';
-    ctx.fillText('(やり直し・中止は Esc)', W / 2, 376);
+    const hasFocus = document.hasFocus();
+    ctx.fillStyle = hasFocus ? '#7dd3fc' : '#f87171';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillText(`ブラウザフォーカス: ${hasFocus ? 'OK (受信可能)' : 'OFF (「入力復旧」をタップしてください)'}`, W / 2, 176);
+
+    // 生ログ表示枠
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fillRect(42, 202, W - 84, 152);
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 24px monospace';
+    if (state.rawLogs.length === 0) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText('まだキー入力が届いていません。Bluetoothキーボードを押してください。', 64, 260);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('※総受信数が0のまま増えない場合、QuestのWebXR制限か接続先を確認。', 64, 308);
+    } else {
+      state.rawLogs.forEach((line, idx) => {
+        ctx.fillStyle = idx === 0 ? '#4ade80' : '#94a3b8';
+        ctx.fillText(line.slice(0, 62), 58, 244 + idx * 42);
+      });
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#cbd5e1'; ctx.font = '24px sans-serif';
+    ctx.fillText('押したキーは緑色に光ります / 終了は下の「■ テスト終了」ボタン', W / 2, 388);
   }
   else if (state.phase === 'playing') {
     const isFever = state.timeLeft <= 10;
-    // 左: スコア
     ctx.textAlign = 'left';
     ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 28px sans-serif';
     ctx.fillText('SCORE', 54, 72);
     ctx.fillStyle = '#ffffff'; ctx.font = 'bold 88px sans-serif';
     ctx.fillText(String(state.score).padStart(5, '0'), 50, 165);
 
-    // 中央: 残り時間
     ctx.textAlign = 'center';
     ctx.fillStyle = isFever ? '#facc15' : '#94a3b8'; ctx.font = 'bold 30px sans-serif';
     ctx.fillText(isFever ? '★ FEVER TIME x1.5 ★' : 'TIME', W / 2, 72);
     ctx.fillStyle = isFever ? '#fde047' : '#38bdf8'; ctx.font = 'bold 98px sans-serif';
     ctx.fillText(state.timeLeft.toFixed(1), W / 2, 172);
 
-    // 右: コンボ
     ctx.textAlign = 'right';
     ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 28px sans-serif';
     ctx.fillText('COMBO', W - 54, 72);
@@ -1681,12 +1764,9 @@ function renderHUD() {
     ctx.fillStyle = '#cbd5e1'; ctx.font = 'bold 28px sans-serif';
     ctx.fillText(`x${mul}`, W - 54, 210);
 
-    // 下段: プログレスバー & ルール凡例
     const ratio = Math.max(0, state.timeLeft / state.duration);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(50, 245, W - 100, 24);
-    ctx.fillStyle = isFever ? '#facc15' : '#0ea5e9';
-    ctx.fillRect(50, 245, (W - 100) * ratio, 24);
+    ctx.fillStyle = '#1e293b'; ctx.fillRect(50, 245, W - 100, 24);
+    ctx.fillStyle = isFever ? '#facc15' : '#0ea5e9'; ctx.fillRect(50, 245, (W - 100) * ratio, 24);
 
     ctx.textAlign = 'center';
     ctx.font = 'bold 28px sans-serif';
@@ -1700,8 +1780,7 @@ function renderHUD() {
   else if (state.phase === 'result' && state.resultSummary) {
     const r = state.resultSummary;
     ctx.textAlign = 'center';
-    ctx.fillStyle = r.isNewRecord ? '#facc15' : '#38bdf8';
-    ctx.font = 'bold 46px sans-serif';
+    ctx.fillStyle = r.isNewRecord ? '#facc15' : '#38bdf8'; ctx.font = 'bold 46px sans-serif';
     ctx.fillText(r.isNewRecord ? '★ NEW HIGH SCORE! ★' : 'FINISH!', W / 2, 74);
 
     ctx.fillStyle = '#ffffff'; ctx.font = 'bold 92px sans-serif';
@@ -1714,32 +1793,30 @@ function renderHUD() {
     ctx.fillStyle = '#cbd5e1'; ctx.font = 'bold 30px sans-serif';
     ctx.fillText(`MAX COMBO: ${state.maxCombo}   |   HIT: ${state.hits}   |   命中率: ${r.accuracy}%`, W / 2, 252);
 
-    // ランキングTOP3
     const topTxt = r.topList.slice(0, 3).map((e, i) => `#${i + 1}: ${e.score}`).join('   ');
     ctx.fillStyle = '#94a3b8'; ctx.font = '26px sans-serif';
     ctx.fillText(`TOP SCORES (${modeObj.label} / ${state.duration}s):  ${topTxt}`, W / 2, 308);
 
-    ctx.fillStyle = '#7dd3fc'; ctx.font = 'bold 32px sans-serif';
-    ctx.fillText('[Space] でもう一度プレイ   /   [C] 位置合わせ', W / 2, 372);
+    ctx.fillStyle = '#7dd3fc'; ctx.font = 'bold 30px sans-serif';
+    ctx.fillText('下の「▶ スタート」または [Space] でもう一度', W / 2, 372);
   }
   else {
-    // メニュー待機画面
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 48px sans-serif';
-    ctx.fillText('MR KEYBOARD MOGURA', W / 2, 74);
+    ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 46px sans-serif';
+    ctx.fillText('MR KEYBOARD MOGURA', W / 2, 70);
 
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 38px sans-serif';
-    ctx.fillText('[Space] でスタート！', W / 2, 142);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 36px sans-serif';
+    ctx.fillText('下のボタンをタップ / [Space] でスタート', W / 2, 136);
 
-    ctx.fillStyle = '#e2e8f0'; ctx.font = '28px sans-serif';
-    ctx.fillText(`範囲[M]: ${modeObj.label}   |   時間[T]: ${state.duration}秒`, W / 2, 208);
-    ctx.fillText(`打鍵音[S]: ${soundObj.label}   |   BEST: ${best} pts`, W / 2, 256);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '27px sans-serif';
+    ctx.fillText(`範囲[M]: ${modeObj.label}   |   時間[T]: ${state.duration}秒`, W / 2, 200);
+    ctx.fillText(`音[S]: ${soundObj.label}   |   ${guideObj.label}   |   BEST: ${best}`, W / 2, 248);
 
-    ctx.fillStyle = '#4ade80'; ctx.font = 'bold 28px sans-serif';
-    ctx.fillText('[C] 3点タッチ位置合わせ   |   [↑↓←→] 位置微調整', W / 2, 316);
+    ctx.fillStyle = '#4ade80'; ctx.font = 'bold 26px sans-serif';
+    ctx.fillText('まずは「⌨ テスト」でキーボードの反応チェックができます', W / 2, 308);
 
     ctx.fillStyle = '#94a3b8'; ctx.font = '24px sans-serif';
-    ctx.fillText(`キーテスト反応: ${state.lastKeyInfo}`, W / 2, 372);
+    ctx.fillText(`直近のキー受信: ${state.lastKeyInfo}`, W / 2, 368);
   }
 
   hudTex.needsUpdate = true;
@@ -1779,20 +1856,20 @@ btnAR.addEventListener('click', async () => {
   }
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
-      optionalFeatures: ['local-floor', 'hand-tracking']
+      optionalFeatures: ['local-floor', 'hand-tracking', 'dom-overlay'],
+      domOverlay: { root: document.getElementById('xr-dom-overlay') }
     });
     currentSession = session;
     renderer.xr.setReferenceSpaceType('local-floor');
     await renderer.xr.setSession(session);
 
-    // パススルー開始時：机メッシュを非表示にし、手前のテーブル想定位置へ初期配置
     deskGroup.visible = false;
     document.getElementById('overlay').style.display = 'none';
     keyboardRoot.position.set(0, 0.78, -0.42);
     keyboardRoot.rotation.set(0, 0, 0);
     keyboardRoot.scale.set(1, 1, 1);
 
-    // MRに入ったらすぐ3点位置合わせへ誘導
+    focusKeyTrap(true);
     startCalibration();
 
     session.addEventListener('end', () => {
@@ -1802,8 +1879,7 @@ btnAR.addEventListener('click', async () => {
       keyboardRoot.position.set(0, 0, 0);
       keyboardRoot.rotation.set(0, 0, 0);
       keyboardRoot.scale.set(1, 1, 1);
-      if (state.phase === 'calibrating') state.phase = 'menu';
-      state.hudDirty = true;
+      setPhase('menu');
     });
   } catch (err) {
     updateStatusText('MRセッション開始失敗: ' + err.message);
@@ -1811,47 +1887,56 @@ btnAR.addEventListener('click', async () => {
 });
 
 // ============================================================================
-// 15. メインアニメーションループ
+// 15. メインループ
 // ============================================================================
 let lastTime = performance.now();
 
 function updateKeyVisuals(dt, nowSec) {
-  const guideMul = state.guideLevel === 'bright' ? 1.65 : state.guideLevel === 'minimal' ? 0.25 : 1.0;
+  // 位置合わせ中・テストモード中は視認性のため枠を一時表示する
+  const forceVisibleGuide = (state.phase === 'calibrating' || state.phase === 'testing');
+  const effectiveGuide = forceVisibleGuide && state.guideLevel === 'off' ? 'normal' : state.guideLevel;
+  const isOff = (effectiveGuide === 'off');
+  const guideMul = effectiveGuide === 'bright' ? 1.65 : effectiveGuide === 'minimal' ? 0.28 : 1.0;
+
+  boardOutline.visible = !isOff;
   boardOutlineMat.opacity = 0.42 * guideMul;
 
   for (const [code, v] of keyVisuals.entries()) {
     const target = isTargetCode(code);
     const hasMole = state.activeMoles.has(code);
+    const isTested = (state.phase === 'testing' && state.testedKeys.has(code));
 
-    // ガイド枠と文字ラベルの見やすさ調整
-    v.frameMat.color.setHex(target ? 0x38bdf8 : 0x64748b);
-    v.frameMat.opacity = (target ? 0.42 : 0.14) * guideMul;
-    v.labelMat.opacity = (target ? 0.65 : 0.18) * guideMul;
+    v.frame.visible = !isOff;
+    if (!isOff) {
+      v.frameMat.color.setHex(isTested ? 0x22c55e : target ? 0x38bdf8 : 0x64748b);
+      v.frameMat.opacity = (isTested ? 0.9 : target ? 0.44 : 0.14) * guideMul;
+    }
 
-    // 押下中の沈み込み表現＋フラッシュ
+    // 枠OFF時は光っているもぐらのキー文字だけ表示し、他は完全透過で実物キーボードを邪魔しない
+    v.labelMesh.visible = !isOff || hasMole || isTested;
+    if (v.labelMesh.visible) {
+      v.labelMat.opacity = hasMole ? 0.98 : isTested ? 0.95 : (target ? 0.65 : 0.18) * guideMul;
+    }
+
     if (v.flashTimer > 0) {
       v.flashTimer = Math.max(0, v.flashTimer - dt);
       v.capMat.color.setHex(v.flashColor);
-      v.capMat.opacity = (v.flashTimer / 0.3) * 0.75;
+      v.capMat.opacity = (v.flashTimer / 0.35) * 0.78;
     } else if (v.pressed) {
       v.capMat.color.setHex(0x7dd3fc);
-      v.capMat.opacity = 0.45;
+      v.capMat.opacity = 0.55;
+    } else if (isTested) {
+      v.capMat.color.setHex(0x22c55e);
+      v.capMat.opacity = 0.28;
     } else {
       v.capMat.opacity = 0.0;
     }
 
-    // 押している間はキーが少し沈む
     v.group.position.y = v.pressed ? -0.0022 : 0;
 
-    // キャリブレーション対象リングの脈動
     if (v.calibRing.visible) {
       const s = 1 + Math.sin(nowSec * 9) * 0.22;
       v.calibRing.scale.set(s, s, 1);
-    }
-
-    // アクティブもぐら時は文字ラベルをくっきり見せる
-    if (hasMole) {
-      v.labelMat.opacity = 0.98;
     }
   }
 }
@@ -1866,7 +1951,6 @@ renderer.setAnimationLoop((nowMs) => {
   updateKeyVisuals(dt, nowSec);
   updateFX(dt);
 
-  // プレイ中はHUDを毎秒15回ほど滑らかに更新
   state.hudThrottle += dt;
   if (state.hudDirty || (state.phase === 'playing' && state.hudThrottle > 0.066)) {
     state.hudThrottle = 0;
@@ -1883,7 +1967,8 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// 初回描画
+syncUI();
+updateVRButtonVisibility();
 renderHUD();
 </script>
 </body>
