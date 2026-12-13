@@ -136,6 +136,7 @@
         <span class="kbd">Esc</span> 中止 /
         <span class="kbd">F6</span> テスト /
         <span class="kbd">C</span> 3点位置合わせ /
+        <span class="kbd">R</span> 目の前に呼び戻し /
         <span class="kbd">G</span> 枠ON/OFF /
         <span class="kbd">S</span> 音色 /
         <span class="kbd">T</span> 時間 /
@@ -902,13 +903,18 @@ function updateFX(dt) {
 }
 
 // ============================================================================
-// 8. WebXR 空間アンカー管理 (ゴーグルかけ直し時の位置ズレ防止)
+// 8. WebXR 空間アンカー管理 (ゴーグル着脱時の位置保護＆自動追従)
 // ============================================================================
 let activeAnchor = null;
 let anchorCreateQueued = false;
+let summonInFrontQueued = false;
 let anchorUpdateDebounce = 0;
 let initialPlacementPending = false;
 let anchorRestoreAttempted = false;
+
+function isXRVisible() {
+  return !!(renderer.xr.isPresenting && currentSession && currentSession.visibilityState === 'visible');
+}
 
 function releaseActiveAnchor() {
   if (activeAnchor) {
@@ -1012,7 +1018,19 @@ async function tryRestorePersistentAnchor(session) {
 }
 
 function updateSpatialAnchor(frame, dt) {
-  if (!renderer.xr.isPresenting || !frame) return;
+  // ゴーグルを外している間(visible以外)は位置やアンカーを一切触らない
+  if (!isXRVisible() || !frame) return;
+
+  // キーボード [R] による手動呼び戻し
+  if (summonInFrontQueued) {
+    summonInFrontQueued = false;
+    releaseActiveAnchor();
+    placeKeyboardInFrontOfCamera(frame);
+    state.anchorStatus = '目の前に呼び戻し済';
+    sound.playSystem('calib');
+    state.hudDirty = true;
+    return;
+  }
 
   if (initialPlacementPending && anchorRestoreAttempted) {
     if (!activeAnchor) {
@@ -1037,6 +1055,7 @@ function updateSpatialAnchor(frame, dt) {
     return;
   }
 
+  // 固定中の空間アンカーへ毎フレーム追従
   if (activeAnchor && state.phase !== 'calibrating' && anchorUpdateDebounce <= 0) {
     const refSpace = renderer.xr.getReferenceSpace();
     if (refSpace) {
@@ -1098,8 +1117,7 @@ const state = {
   hudThrottle: 0,
 
   calibStep: 0,
-  calibPoints: [],
-  bothPinchHold: 0
+  calibPoints: []
 };
 
 function getEligibleCodes() {
@@ -1220,6 +1238,8 @@ function spawnMole() {
 
 function updateGame(dt) {
   if (state.phase !== 'playing') return;
+  // ゴーグルを外している間はタイマーを一時停止
+  if (renderer.xr.isPresenting && !isXRVisible()) return;
 
   state.timeLeft -= dt;
   if (state.timeLeft <= 0) {
@@ -1358,10 +1378,8 @@ function applyThreePointCalibration(W1, W2, W3) {
 }
 
 // ============================================================================
-// 11. ハンドトラッキング (指先位置取得 / 3Dボタンタップ)
+// 11. ハンドトラッキング (指先位置取得 / 3Dボタンタップのみ・ピンチ機能なし)
 // ============================================================================
-const tmpTip0 = new THREE.Vector3();
-const tmpThumb = new THREE.Vector3();
 const tmpLocalBtn = new THREE.Vector3();
 const tmpHudWorld = new THREE.Vector3();
 const tmpCamRight = new THREE.Vector3();
@@ -1379,17 +1397,6 @@ function getFingerTip(hand, outVec) {
   return outVec.lengthSq() > 0.0001;
 }
 
-function isHandPinching(hand) {
-  if (!hand || !hand.joints) return false;
-  const iTip = hand.joints['index-finger-tip'];
-  const tTip = hand.joints['thumb-tip'];
-  if (!iTip || !tTip || !iTip.visible || !tTip.visible) return false;
-  iTip.getWorldPosition(tmpTip0);
-  tTip.getWorldPosition(tmpThumb);
-  return tmpTip0.distanceTo(tmpThumb) < 0.022;
-}
-
-// 両手が見えているとき、Spaceを押す手ではなく基準キー側(左/右)の指先を自動選択
 function pickCalibrationPointer(activeTips) {
   if (activeTips.length === 1) return activeTips[0].pos;
   const xrCam = renderer.xr.getCamera();
@@ -1403,13 +1410,13 @@ function pickCalibrationPointer(activeTips) {
   return d0 <= d1 ? activeTips[0].pos : activeTips[1].pos;
 }
 
-function updateHands(dt, frame) {
+function updateHands(dt) {
   if (vrBtnGlobalLock > 0) vrBtnGlobalLock = Math.max(0, vrBtnGlobalLock - dt);
 
-  if (!renderer.xr.isPresenting) {
+  // ゴーグル装着中 (visibilityState === 'visible') 以外はハンド入力を完全無視
+  if (!isXRVisible()) {
     fingerCursor.visible = false;
     activeFingerWorldPos = null;
-    state.bothPinchHold = 0;
     return;
   }
 
@@ -1418,25 +1425,7 @@ function updateHands(dt, frame) {
   for (let i = 0; i < 2; i++) {
     const p = new THREE.Vector3();
     const ok = getFingerTip(hands[i], p);
-    const pinching = ok && isHandPinching(hands[i]);
-    tips.push({ ok, pos: p, pinching });
-  }
-
-  // メニュー等で見失ったときの緊急救済: 両手同時に1.0秒ピンチで目の前に呼び戻す (プレイ中・位置合わせ中は無効)
-  if (state.phase !== 'playing' && state.phase !== 'calibrating' && tips[0].pinching && tips[1].pinching) {
-    state.bothPinchHold += dt;
-    if (state.bothPinchHold >= 1.0) {
-      state.bothPinchHold = 0;
-      releaseActiveAnchor();
-      placeKeyboardInFrontOfCamera(frame);
-      state.anchorStatus = '目の前に呼び戻し済';
-      sound.playSystem('calib');
-      vrBtnGlobalLock = 0.85;
-      state.hudDirty = true;
-      return;
-    }
-  } else {
-    state.bothPinchHold = 0;
+    tips.push({ ok, pos: p });
   }
 
   // 表示中の3Dボタン指タップ判定
@@ -1458,7 +1447,7 @@ function updateHands(dt, frame) {
     }
   }
 
-  // キャリブレーション中: ピンチは無視し、記録対象の指先に緑の丸を表示するだけ (確定はSpaceのみ)
+  // キャリブレーション中: 記録対象の指先に緑の丸を表示するだけ (確定はSpaceのみ)
   if (state.phase === 'calibrating') {
     const active = tips.filter(t => t.ok);
     if (active.length > 0) {
@@ -1690,6 +1679,10 @@ function processLogicalKeyDown(code, originalEvent = null) {
 
   if (code === 'Space') { startGame(); return; }
   if (code === 'F6') { startTestMode(); return; }
+  if (code === 'KeyR' && renderer.xr.isPresenting) {
+    summonInFrontQueued = true;
+    return;
+  }
   if (code === 'KeyC' || code === 'F1') {
     if (renderer.xr.isPresenting) startCalibration();
     else updateStatusText('3点位置合わせは「MR (パススルー) で開始」後に使えます');
@@ -1853,7 +1846,7 @@ function renderHUD() {
     ctx.fillStyle = '#7dd3fc'; ctx.font = 'bold 36px sans-serif';
     ctx.fillText('もう片方の手で [Space] キーを押して確定', W / 2, 316);
     ctx.fillStyle = '#94a3b8'; ctx.font = '24px sans-serif';
-    ctx.fillText('※ピンチは無効です / 中止は Esc または右上の赤いボタン', W / 2, 372);
+    ctx.fillText('※ピンチ操作は無効です / 中止は Esc または右上の赤いボタン', W / 2, 372);
   }
   else if (state.phase === 'testing') {
     const eligible = getEligibleCodes();
@@ -1966,7 +1959,7 @@ function renderHUD() {
     ctx.fillText(`位置安定化: ${state.anchorStatus}`, W / 2, 302);
 
     ctx.fillStyle = '#94a3b8'; ctx.font = '23px sans-serif';
-    ctx.fillText(`見失ったら「両手1秒ピンチ」で目の前へ   |   受信: ${state.lastKeyInfo}`, W / 2, 362);
+    ctx.fillText(`見失ったら [R] で目の前へ   |   受信: ${state.lastKeyInfo}`, W / 2, 362);
   }
 
   hudTex.needsUpdate = true;
@@ -2016,8 +2009,19 @@ btnAR.addEventListener('click', async () => {
     document.getElementById('overlay').style.display = 'none';
     keyboardRoot.scale.set(1, 1, 1);
 
+    summonInFrontQueued = false;
+    anchorCreateQueued = false;
+    anchorUpdateDebounce = 0;
     anchorRestoreAttempted = false;
     initialPlacementPending = true;
+
+    // ゴーグル着脱時にボタン誤タップを防ぐ
+    session.addEventListener('visibilitychange', () => {
+      if (session.visibilityState === 'visible') {
+        vrBtnGlobalLock = 1.2;
+        state.hudDirty = true;
+      }
+    });
 
     const restored = await tryRestorePersistentAnchor(session);
     anchorRestoreAttempted = true;
@@ -2100,7 +2104,7 @@ renderer.setAnimationLoop((nowMs, frame) => {
   const nowSec = nowMs * 0.001;
 
   updateSpatialAnchor(frame, dt);
-  updateHands(dt, frame);
+  updateHands(dt);
   updateGame(dt);
   updateKeyVisuals(dt, nowSec);
   updateFX(dt);
